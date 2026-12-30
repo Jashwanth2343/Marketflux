@@ -1,38 +1,29 @@
 """Conviction Ledger — record every thesis, then grade it against reality.
 
-The ledger is the product spine of MarketFlux lean v1 (see
-docs/prd-copilot-godtier.md roadmap #1 and the approved design doc): every
-thesis — whether the copilot's or a human's — is persisted with its entry
-signal score and a STRUCTURED invalidation rule, then auto-graded nightly
-against SPY. The output is the number free chat tools can't produce: a hit
-rate and alpha-per-call you can audit.
+The ledger is the product spine of MarketFlux: every thesis — whether a
+copilot's, an MCP agent's, or a human's — is persisted with its entry signal
+score and a STRUCTURED invalidation rule, then auto-graded nightly against SPY.
+The output is what free chat tools can't produce: an auditable hit rate and
+alpha-per-call.
 
-Design rules (from the approved design doc):
-  * agent_id is ALWAYS set ("human" is an agent_id) — this one field keeps the
-    future agent-leaderboard option open with zero schema migration.
-  * Invalidation is structured (price / date / score-floor); prose is for the
-    reader, the grading job only evaluates structured fields.
-  * Expiry defaults to entry + 90 days. Targets/invalidations are evaluated on
-    DAILY ADJUSTED CLOSES only (no intraday touches; splits handled upstream
-    by auto_adjust=True).
-  * Grade = alpha vs SPY over the thesis window, sign-flipped for shorts:
-    A >= +5pp, B +1..+5, C -1..+1, D -5..-1, F <= -5.
-  * Invalidation truncates the window — the thesis is graded over
-    entry -> invalidation date, it doesn't auto-fail.
-
-Storage: MongoDB (the app's primary store) via the same motor handle the rest
-of the backend uses. A Supabase Postgres migration is shipped in
-docs/migrations/ledger.sql for when the ledger graduates to Postgres; this
-module's public API is storage-agnostic so the swap doesn't touch callers.
+Storage:
+  * **Primary**: Supabase Postgres via the shared asyncpg pool
+    (`SUPABASE_DB_URL` > `MARKETFLUX_VNEXT_DATABASE_URL` > `FUNDOS_DATABASE_URL`).
+    Schema is applied idempotently from `sql/ledger_schema.sql`.
+  * **Optional fallback**: legacy Mongo handle when no Postgres DSN is configured.
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+
+from vnext.fundos_pg_client import get_pg_pool, is_pg_configured
 
 logger = logging.getLogger(__name__)
 
@@ -42,11 +33,14 @@ CLOSES_COLLECTION = "ledger_daily_closes"
 
 DEFAULT_EXPIRY_DAYS = 90
 AUTO_LOG_SCORE_THRESHOLD = float(os.environ.get("LEDGER_AUTOLOG_SCORE", "30"))
+_GRADE_FETCH_CONCURRENCY = int(os.environ.get("LEDGER_GRADE_CONCURRENCY", "8"))
 
 VALID_DIRECTIONS = {"long", "short"}
 OPEN = "open"
 CLOSED = "closed"
 INVALIDATED = "invalidated"
+
+_SCHEMA_APPLIED = False
 
 
 def _now() -> datetime:
@@ -55,6 +49,71 @@ def _now() -> datetime:
 
 def _today_iso() -> str:
     return _now().strftime("%Y-%m-%d")
+
+
+def _parse_date(val: Any) -> Optional[date]:
+    if val is None or val == "":
+        return None
+    if isinstance(val, date) and not isinstance(val, datetime):
+        return val
+    if isinstance(val, datetime):
+        return val.date()
+    return date.fromisoformat(str(val)[:10])
+
+
+def _row_to_thesis(row: Any) -> Dict[str, Any]:
+    """Normalize an asyncpg Record to the public JSON-safe thesis dict."""
+    def _num(v: Any) -> Optional[float]:
+        return float(v) if v is not None else None
+
+    def _iso(v: Any) -> Optional[str]:
+        if v is None:
+            return None
+        return v.isoformat()
+
+    return {
+        "id": str(row["id"]),
+        "user_id": row["user_id"],
+        "agent_id": row["agent_id"],
+        "ticker": row["ticker"],
+        "direction": row["direction"],
+        "source": row["source"],
+        "status": row["status"],
+        "entry_date": str(row["entry_date"]),
+        "entry_price": float(row["entry_price"]),
+        "composite_score": _num(row["composite_score"]),
+        "signal_label": row["signal_label"],
+        "rationale": row["rationale"],
+        "price_target": _num(row["price_target"]),
+        "invalidation_price": _num(row["invalidation_price"]),
+        "invalidation_date": str(row["invalidation_date"]) if row["invalidation_date"] else None,
+        "invalidation_score_floor": _num(row["invalidation_score_floor"]),
+        "invalidation_notes": row["invalidation_notes"] or "",
+        "current_price": _num(row["current_price"]),
+        "unrealized_return_pct": _num(row["unrealized_return_pct"]),
+        "close_date": str(row["close_date"]) if row["close_date"] else None,
+        "close_price": _num(row["close_price"]),
+        "close_reason": row["close_reason"],
+        "return_pct": _num(row["return_pct"]),
+        "benchmark_return_pct": _num(row["benchmark_return_pct"]),
+        "alpha_pp": _num(row["alpha_pp"]),
+        "grade": row["grade"],
+        "created_at": _iso(row["created_at"]),
+        "updated_at": _iso(row["updated_at"]),
+    }
+
+
+async def ensure_schema() -> None:
+    """Apply the Conviction Ledger Postgres schema once per process (idempotent)."""
+    global _SCHEMA_APPLIED
+    if _SCHEMA_APPLIED or not is_pg_configured():
+        return
+    sql = (Path(__file__).parent / "sql" / "ledger_schema.sql").read_text()
+    pool = await get_pg_pool()
+    async with pool.acquire() as conn:
+        await conn.execute(sql)
+    _SCHEMA_APPLIED = True
+    logger.info("conviction_ledger: Postgres schema ensured")
 
 
 # ---------------------------------------------------------------------------
@@ -99,14 +158,7 @@ def evaluate_open_thesis(
 
     Pure function: no IO. ``closes`` is a date-ascending list of
     (YYYY-MM-DD, adjusted_close) for the thesis ticker, starting at or after
-    entry_date. Returns one of:
-      {"action": "close", "reason": "target"|"invalidation_price"|"expiry",
-       "close_date": iso, "close_price": float}
-      {"action": "update", "current_price": float}
-      {"action": "skip", "why": str}
-    Target and invalidation_price are checked in date order so whichever a
-    close crosses FIRST wins; expiry closes at the last close on/before the
-    invalidation_date.
+    entry_date.
     """
     direction = thesis.get("direction", "long")
     target = thesis.get("price_target") or 0.0
@@ -151,7 +203,7 @@ def window_return_pct(closes: List[Tuple[str, float]], start: str, end: str,
 
 # ---------------------------------------------------------------------------
 # Price data — daily adjusted closes, cached on disk (24h) by backtest.data
-# and mirrored into Mongo for an auditable record of what grading saw.
+# and mirrored into Postgres (or legacy Mongo) for an auditable grading record.
 # ---------------------------------------------------------------------------
 async def _fetch_closes(symbol: str, start: str, end: str) -> List[Tuple[str, float]]:
     from backtest.data import load_ohlcv
@@ -170,12 +222,30 @@ async def _fetch_closes(symbol: str, start: str, end: str) -> List[Tuple[str, fl
 
 
 async def _mirror_closes(db, symbol: str, closes: List[Tuple[str, float]]) -> None:
-    if db is None or not closes:
+    if not closes:
+        return
+    recent = closes[-120:]
+    if is_pg_configured():
+        try:
+            await ensure_schema()
+            pool = await get_pg_pool()
+            rows = [(symbol, _parse_date(d), round(float(c), 4)) for d, c in recent]
+            async with pool.acquire() as conn:
+                await conn.executemany(
+                    """INSERT INTO ledger_daily_closes (symbol, date, close)
+                       VALUES ($1, $2, $3)
+                       ON CONFLICT (symbol, date) DO UPDATE SET close = EXCLUDED.close""",
+                    rows,
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("ledger: pg close mirror skipped: %s", exc)
+        return
+    if db is None:
         return
     try:
         from pymongo import UpdateOne
         ops = [UpdateOne({"symbol": symbol, "date": d},
-                         {"$set": {"close": c}}, upsert=True) for d, c in closes[-120:]]
+                         {"$set": {"close": c}}, upsert=True) for d, c in recent]
         await db[CLOSES_COLLECTION].bulk_write(ops, ordered=False)
     except Exception as exc:  # noqa: BLE001
         logger.debug("ledger: close mirror skipped: %s", exc)
@@ -185,6 +255,21 @@ async def _mirror_closes(db, symbol: str, closes: List[Tuple[str, float]]) -> No
 # Audit trail — append-only; every mutation lands here
 # ---------------------------------------------------------------------------
 async def _audit(db, thesis_id: str, event: str, detail: Dict[str, Any]) -> None:
+    if is_pg_configured():
+        try:
+            await ensure_schema()
+            pool = await get_pg_pool()
+            async with pool.acquire() as conn:
+                await conn.execute(
+                    """INSERT INTO ledger_audit (thesis_id, event, detail)
+                       VALUES ($1::uuid, $2, $3::jsonb)""",
+                    thesis_id, event, json.dumps(detail or {}, default=str),
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("ledger: pg audit write failed: %s", exc)
+        return
+    if db is None:
+        return
     try:
         await db[AUDIT_COLLECTION].insert_one({
             "thesis_id": thesis_id,
@@ -194,6 +279,53 @@ async def _audit(db, thesis_id: str, event: str, detail: Dict[str, Any]) -> None
         })
     except Exception as exc:  # noqa: BLE001
         logger.warning("ledger: audit write failed: %s", exc)
+
+
+async def get_audit(db, user_id: str, thesis_id: str) -> Optional[List[Dict[str, Any]]]:
+    """Return append-only audit rows for a thesis owned by user_id, or None if not found."""
+    if is_pg_configured():
+        await ensure_schema()
+        pool = await get_pg_pool()
+        try:
+            uuid.UUID(thesis_id)
+        except ValueError:
+            return None
+        async with pool.acquire() as conn:
+            owner = await conn.fetchval(
+                "SELECT 1 FROM ledger_theses WHERE id = $1::uuid AND user_id = $2",
+                thesis_id, user_id,
+            )
+            if not owner:
+                return None
+            rows = await conn.fetch(
+                """SELECT thesis_id, event, detail, at FROM ledger_audit
+                   WHERE thesis_id = $1::uuid ORDER BY at ASC LIMIT 200""",
+                thesis_id,
+            )
+        out: List[Dict[str, Any]] = []
+        for r in rows:
+            detail = r["detail"]
+            if isinstance(detail, str):
+                try:
+                    detail = json.loads(detail)
+                except json.JSONDecodeError:
+                    pass
+            out.append({
+                "thesis_id": str(r["thesis_id"]),
+                "event": r["event"],
+                "detail": detail or {},
+                "at": r["at"].isoformat() if r["at"] else None,
+            })
+        return out
+
+    if db is None:
+        return None
+    t = await db[COLLECTION].find_one({"id": thesis_id, "user_id": user_id})
+    if not t:
+        return None
+    return await db[AUDIT_COLLECTION].find(
+        {"thesis_id": thesis_id}, {"_id": 0}
+    ).sort("at", 1).to_list(200)
 
 
 def _public(doc: Dict[str, Any]) -> Dict[str, Any]:
@@ -233,6 +365,15 @@ async def create_thesis(
 
     entry_date = _today_iso()
     if not entry_price or entry_price <= 0:
+        # Fast path: use cached Alpaca snapshot / price before falling back to OHLCV.
+        try:
+            from vnext.alpaca_client import get_latest_price
+            live = await asyncio.to_thread(get_latest_price, ticker)
+            if live and live > 0:
+                entry_price = live
+        except Exception:
+            pass
+    if not entry_price or entry_price <= 0:
         lookback = (_now() - timedelta(days=7)).strftime("%Y-%m-%d")
         closes = await _fetch_closes(ticker, lookback, entry_date)
         if not closes:
@@ -242,6 +383,7 @@ async def create_thesis(
     if not invalidation_date:
         invalidation_date = (_now() + timedelta(days=DEFAULT_EXPIRY_DAYS)).strftime("%Y-%m-%d")
 
+    now = _now()
     doc = {
         "id": str(uuid.uuid4()),
         "user_id": user_id,
@@ -269,9 +411,40 @@ async def create_thesis(
         "benchmark_return_pct": None,
         "alpha_pp": None,
         "grade": None,
-        "created_at": _now().isoformat(),
-        "updated_at": _now().isoformat(),
+        "created_at": now.isoformat(),
+        "updated_at": now.isoformat(),
     }
+
+    if is_pg_configured():
+        await ensure_schema()
+        pool = await get_pg_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                """INSERT INTO ledger_theses (
+                       id, user_id, agent_id, ticker, direction, source, status,
+                       entry_date, entry_price, composite_score, signal_label,
+                       rationale, price_target, invalidation_price, invalidation_date,
+                       invalidation_score_floor, invalidation_notes,
+                       current_price, unrealized_return_pct, created_at, updated_at
+                   ) VALUES (
+                       $1::uuid, $2, $3, $4, $5, $6, $7,
+                       $8, $9, $10, $11,
+                       $12, $13, $14, $15,
+                       $16, $17,
+                       $18, $19, $20, $21
+                   ) RETURNING *""",
+                doc["id"], doc["user_id"], doc["agent_id"], doc["ticker"], doc["direction"],
+                doc["source"], doc["status"], _parse_date(entry_date), doc["entry_price"],
+                doc["composite_score"], doc["signal_label"], doc["rationale"],
+                doc["price_target"], doc["invalidation_price"], _parse_date(invalidation_date),
+                doc["invalidation_score_floor"], doc["invalidation_notes"],
+                doc["current_price"], doc["unrealized_return_pct"], now, now,
+            )
+        item = _row_to_thesis(row)
+        await _audit(db, item["id"], "created", {"source": source, "agent_id": item["agent_id"],
+                                                 "ticker": ticker, "entry_price": item["entry_price"]})
+        return {"ok": True, "item": item}
+
     await db[COLLECTION].insert_one(dict(doc))
     await _audit(db, doc["id"], "created", {"source": source, "agent_id": doc["agent_id"],
                                             "ticker": ticker, "entry_price": doc["entry_price"]})
@@ -280,22 +453,37 @@ async def create_thesis(
 
 async def list_theses(db, user_id: str, status: Optional[str] = None,
                       agent_id: Optional[str] = None, limit: int = 200) -> List[Dict[str, Any]]:
+    limit = min(max(int(limit), 1), 500)
+    if is_pg_configured():
+        await ensure_schema()
+        pool = await get_pg_pool()
+        clauses = ["user_id = $1"]
+        params: List[Any] = [user_id]
+        if status:
+            params.append(status)
+            clauses.append(f"status = ${len(params)}")
+        if agent_id:
+            params.append(agent_id)
+            clauses.append(f"agent_id = ${len(params)}")
+        params.append(limit)
+        sql = (
+            f"SELECT * FROM ledger_theses WHERE {' AND '.join(clauses)} "
+            f"ORDER BY created_at DESC LIMIT ${len(params)}"
+        )
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(sql, *params)
+        return [_row_to_thesis(r) for r in rows]
+
     q: Dict[str, Any] = {"user_id": user_id}
     if status:
         q["status"] = status
     if agent_id:
         q["agent_id"] = agent_id
-    cur = db[COLLECTION].find(q, {"_id": 0}).sort("created_at", -1).limit(min(limit, 500))
+    cur = db[COLLECTION].find(q, {"_id": 0}).sort("created_at", -1).limit(limit)
     return [doc async for doc in cur]
 
 
-async def get_stats(db, user_id: str) -> Dict[str, Any]:
-    """Hit rate, average alpha per call, and per-agent breakdown.
-
-    A 'win' is a graded thesis with positive alpha (grade A or B); C is a push
-    and excluded from the hit-rate denominator.
-    """
-    rows = await db[COLLECTION].find({"user_id": user_id}, {"_id": 0}).to_list(2000)
+def _compute_stats(rows: List[Dict[str, Any]]) -> Dict[str, Any]:
     open_rows = [r for r in rows if r.get("status") == OPEN]
     graded = [r for r in rows if r.get("grade")]
     decisive = [r for r in graded if r["grade"] != "C"]
@@ -327,9 +515,40 @@ async def get_stats(db, user_id: str) -> Dict[str, Any]:
     }
 
 
+async def get_stats(db, user_id: str) -> Dict[str, Any]:
+    """Hit rate, average alpha per call, and per-agent breakdown."""
+    if is_pg_configured():
+        await ensure_schema()
+        pool = await get_pg_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT * FROM ledger_theses WHERE user_id = $1 ORDER BY created_at DESC LIMIT 2000",
+                user_id,
+            )
+        return _compute_stats([_row_to_thesis(r) for r in rows])
+
+    rows = await db[COLLECTION].find({"user_id": user_id}, {"_id": 0}).to_list(2000)
+    return _compute_stats(rows)
+
+
 async def close_thesis(db, user_id: str, thesis_id: str, reason: str = "manual") -> Dict[str, Any]:
     """Manually close an open thesis at the latest close and grade it."""
-    t = await db[COLLECTION].find_one({"id": thesis_id, "user_id": user_id}, {"_id": 0})
+    if is_pg_configured():
+        await ensure_schema()
+        try:
+            uuid.UUID(thesis_id)
+        except ValueError:
+            return {"ok": False, "error": "thesis not found"}
+        pool = await get_pg_pool()
+        async with pool.acquire() as conn:
+            row = await conn.fetchrow(
+                "SELECT * FROM ledger_theses WHERE id = $1::uuid AND user_id = $2",
+                thesis_id, user_id,
+            )
+        t = _row_to_thesis(row) if row else None
+    else:
+        t = await db[COLLECTION].find_one({"id": thesis_id, "user_id": user_id}, {"_id": 0})
+
     if not t:
         return {"ok": False, "error": "thesis not found"}
     if t.get("status") != OPEN:
@@ -343,16 +562,23 @@ async def close_thesis(db, user_id: str, thesis_id: str, reason: str = "manual")
     return await _settle(db, t, close_date, close_price, reason)
 
 
-async def _settle(db, thesis: Dict[str, Any], close_date: str, close_price: float,
-                  reason: str) -> Dict[str, Any]:
+async def _settle(
+    db,
+    thesis: Dict[str, Any],
+    close_date: str,
+    close_price: float,
+    reason: str,
+    spy_closes: Optional[List[Tuple[str, float]]] = None,
+) -> Dict[str, Any]:
     """Compute final return/alpha/grade and persist the closed thesis."""
-    bench = await _fetch_closes("SPY", thesis["entry_date"], close_date)
+    bench = spy_closes if spy_closes is not None else await _fetch_closes("SPY", thesis["entry_date"], close_date)
     t_ret = thesis_return_pct(thesis["entry_price"], close_price, thesis["direction"])
     b_ret = window_return_pct(bench, thesis["entry_date"], close_date)
     a_pp = alpha_pp(t_ret, b_ret, thesis["direction"])
     grade = grade_from_alpha(a_pp)
     status = INVALIDATED if reason in ("invalidation_price", "score_floor") else CLOSED
 
+    now = _now()
     fields = {
         "status": status,
         "close_date": close_date,
@@ -362,32 +588,74 @@ async def _settle(db, thesis: Dict[str, Any], close_date: str, close_price: floa
         "benchmark_return_pct": round(b_ret, 2),
         "alpha_pp": round(a_pp, 2),
         "grade": grade,
-        "updated_at": _now().isoformat(),
+        "updated_at": now.isoformat(),
     }
-    await db[COLLECTION].update_one({"id": thesis["id"]}, {"$set": fields})
+
+    if is_pg_configured():
+        await ensure_schema()
+        pool = await get_pg_pool()
+        async with pool.acquire() as conn:
+            await conn.execute(
+                """UPDATE ledger_theses
+                   SET status = $2, close_date = $3, close_price = $4,
+                       close_reason = $5, return_pct = $6,
+                       benchmark_return_pct = $7, alpha_pp = $8,
+                       grade = $9, updated_at = $10
+                   WHERE id = $1::uuid""",
+                thesis["id"], status, _parse_date(close_date), fields["close_price"],
+                reason, fields["return_pct"], fields["benchmark_return_pct"],
+                fields["alpha_pp"], grade, now,
+            )
+    else:
+        await db[COLLECTION].update_one({"id": thesis["id"]}, {"$set": fields})
+
     await _audit(db, thesis["id"], "graded", {"reason": reason, **fields})
     return {"ok": True, "item": {**thesis, **fields}}
 
 
 # ---------------------------------------------------------------------------
-# Nightly grading job — closes what's due, marks the rest to market
+# Nightly grading job — concurrent ticker fetches + single SPY fetch
 # ---------------------------------------------------------------------------
 async def grade_all(db, as_of: Optional[str] = None) -> Dict[str, Any]:
-    """Evaluate every open thesis across all users. Called by the nightly cron
-    (POST /api/ledger/grade) and safe to run any time — idempotent."""
+    """Evaluate every open thesis across all users. Idempotent and concurrent."""
     as_of = as_of or _today_iso()
-    open_rows = await db[COLLECTION].find({"status": OPEN}, {"_id": 0}).to_list(2000)
+    if is_pg_configured():
+        await ensure_schema()
+        pool = await get_pg_pool()
+        async with pool.acquire() as conn:
+            rows = await conn.fetch(
+                "SELECT * FROM ledger_theses WHERE status = $1 LIMIT 5000", OPEN,
+            )
+        open_rows = [_row_to_thesis(r) for r in rows]
+    else:
+        open_rows = await db[COLLECTION].find({"status": OPEN}, {"_id": 0}).to_list(2000)
+
     if not open_rows:
         return {"ok": True, "open": 0, "closed": 0, "updated": 0, "skipped": 0}
 
-    closed = updated = skipped = 0
     by_ticker: Dict[str, List[Dict[str, Any]]] = {}
     for r in open_rows:
         by_ticker.setdefault(r["ticker"], []).append(r)
 
+    global_earliest = min(t["entry_date"] for t in open_rows)
+    sem = asyncio.Semaphore(max(1, _GRADE_FETCH_CONCURRENCY))
+
+    async def _bounded_fetch(sym: str, start: str) -> Tuple[str, List[Tuple[str, float]]]:
+        async with sem:
+            return sym, await _fetch_closes(sym, start, as_of)
+
+    # Fetch SPY benchmark ONCE alongside all open tickers concurrently.
+    tasks = [_bounded_fetch("SPY", global_earliest)]
     for ticker, theses in by_ticker.items():
-        earliest = min(t["entry_date"] for t in theses)
-        closes = await _fetch_closes(ticker, earliest, as_of)
+        if ticker != "SPY":
+            tasks.append(_bounded_fetch(ticker, min(t["entry_date"] for t in theses)))
+    results = await asyncio.gather(*tasks)
+    closes_by_symbol: Dict[str, List[Tuple[str, float]]] = dict(results)
+    spy_closes = closes_by_symbol.get("SPY", [])
+
+    closed = updated = skipped = 0
+    for ticker, theses in by_ticker.items():
+        closes = closes_by_symbol.get(ticker, [])
         await _mirror_closes(db, ticker, closes)
         if not closes:
             skipped += len(theses)
@@ -396,17 +664,30 @@ async def grade_all(db, as_of: Optional[str] = None) -> Dict[str, Any]:
             t_closes = [(d, c) for d, c in closes if d >= t["entry_date"]]
             decision = evaluate_open_thesis(t, t_closes, as_of)
             if decision["action"] == "close":
-                await _settle(db, t, decision["close_date"], decision["close_price"],
-                              decision["reason"])
+                await _settle(
+                    db, t, decision["close_date"], decision["close_price"],
+                    decision["reason"], spy_closes=spy_closes,
+                )
                 closed += 1
             elif decision["action"] == "update":
-                cur = decision["current_price"]
-                await db[COLLECTION].update_one({"id": t["id"]}, {"$set": {
-                    "current_price": round(cur, 4),
-                    "unrealized_return_pct": round(
-                        thesis_return_pct(t["entry_price"], cur, t["direction"]), 2),
-                    "updated_at": _now().isoformat(),
-                }})
+                cur = round(decision["current_price"], 4)
+                unr = round(thesis_return_pct(t["entry_price"], cur, t["direction"]), 2)
+                now = _now()
+                if is_pg_configured():
+                    pool = await get_pg_pool()
+                    async with pool.acquire() as conn:
+                        await conn.execute(
+                            """UPDATE ledger_theses
+                               SET current_price = $2, unrealized_return_pct = $3, updated_at = $4
+                               WHERE id = $1::uuid""",
+                            t["id"], cur, unr, now,
+                        )
+                else:
+                    await db[COLLECTION].update_one({"id": t["id"]}, {"$set": {
+                        "current_price": cur,
+                        "unrealized_return_pct": unr,
+                        "updated_at": now.isoformat(),
+                    }})
                 updated += 1
             else:
                 skipped += 1
@@ -422,16 +703,8 @@ async def grade_all(db, as_of: Optional[str] = None) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 async def auto_log_from_turn(db, user_id: str, turn_events: List[Dict[str, Any]],
                              final_text: str, agent_id: str = "copilot") -> int:
-    """Apply the design-doc capture rule to one conversation turn.
-
-    Rule: log a thesis for symbol S when the turn contains BOTH
-      (a) a `signals` insight for S with |composite_score| >= threshold, and
-      (b) a sizing-or-trade event for S — a `stock_risk` insight carrying a
-          sizing_recommendation, or a staged/executed order (trade event).
-    Direction follows the score sign. Skips symbols that already have an open
-    thesis for this user+agent. Returns the number of theses logged.
-    """
-    if db is None or not turn_events:
+    """Apply the capture rule to one conversation turn."""
+    if (not is_pg_configured() and db is None) or not turn_events:
         return 0
 
     scores: Dict[str, Dict[str, Any]] = {}
@@ -446,15 +719,26 @@ async def auto_log_from_turn(db, user_id: str, turn_events: List[Dict[str, Any]]
         elif kind == "stock_risk" and ev.get("sizing_recommendation"):
             sized.setdefault(sym, ev)
         elif kind == "trade" and ev.get("side"):
-            sized[sym] = ev  # an actual order outranks a sizing card
+            sized[sym] = ev
 
     logged = 0
     for sym, sig in scores.items():
         score = float(sig["composite_score"])
         if abs(score) < AUTO_LOG_SCORE_THRESHOLD or sym not in sized:
             continue
-        existing = await db[COLLECTION].find_one(
-            {"user_id": user_id, "agent_id": agent_id, "ticker": sym, "status": OPEN})
+        if is_pg_configured():
+            await ensure_schema()
+            pool = await get_pg_pool()
+            async with pool.acquire() as conn:
+                existing = await conn.fetchval(
+                    """SELECT 1 FROM ledger_theses
+                       WHERE user_id = $1 AND agent_id = $2 AND ticker = $3 AND status = $4
+                       LIMIT 1""",
+                    user_id, agent_id, sym, OPEN,
+                )
+        else:
+            existing = await db[COLLECTION].find_one(
+                {"user_id": user_id, "agent_id": agent_id, "ticker": sym, "status": OPEN})
         if existing:
             continue
         direction = "long" if score > 0 else "short"

@@ -1889,6 +1889,7 @@ from backtest.router import build_backtest_router
 from copilot_router import build_copilot_router
 from ledger_router import build_ledger_router
 from filings_router import build_filings_router
+from mcp_server import build_mcp_router
 
 app.include_router(build_vnext_router(db, get_current_user))
 app.include_router(build_adapter_router(db, get_current_user))
@@ -1899,3 +1900,4 @@ app.include_router(build_backtest_router(get_current_user))
 app.include_router(build_copilot_router(db, get_current_user))
 app.include_router(build_ledger_router(db, get_current_user))
 app.include_router(build_filings_router())
+app.include_router(build_mcp_router(db, get_current_user))

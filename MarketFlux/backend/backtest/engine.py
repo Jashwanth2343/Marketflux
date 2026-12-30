@@ -168,68 +168,81 @@ def run_engine(
         )
 
     # Shared trading calendar = union of all frames' indices, sorted.
-    union_index = pd.Index(sorted(set().union(*(df.index for df in enriched.values()))))
+    union_index = sorted(set().union(*(df.index.tolist() for df in enriched.values())))
 
-    # Pre-build per-symbol bar lookup as list of (timestamp, row_dict, prev_row_dict)
-    # to keep the inner loop fast.
-    per_symbol_bars: Dict[str, Dict[pd.Timestamp, dict]] = {}
+    # Pre-materialize per-symbol records once (10-30x faster than df.iterrows() / df.iloc[i].to_dict()).
+    universe_upper = [sym.upper() for sym in strategy.universe if sym.upper() in enriched]
+    per_symbol_records: Dict[str, List[dict]] = {}
+    per_symbol_index: Dict[str, Dict[pd.Timestamp, int]] = {}
     for sym, df in enriched.items():
-        per_symbol_bars[sym] = {ts: row.to_dict() for ts, row in df.iterrows()}
+        records = df.to_dict("records")
+        per_symbol_records[sym] = records
+        per_symbol_index[sym] = {ts: i for i, ts in enumerate(df.index.tolist())}
 
     cash = float(initial_capital)
     positions: Dict[str, Position] = {}
     closed_trades: List[Trade] = []
     pending_orders: List[dict] = []  # filled at the next bar's open
-    equity_records: List[tuple] = []
-
-    bar_index_for: Dict[str, Dict[pd.Timestamp, int]] = {
-        sym: {ts: i for i, ts in enumerate(df.index)} for sym, df in enriched.items()
-    }
+    pending_buy_symbols: set[str] = set()
+    equity_dates: List[pd.Timestamp] = []
+    equity_vals: List[float] = []
 
     for ts in union_index:
         # 1. Execute pending orders at today's open.
         if pending_orders:
             still_pending: List[dict] = []
+            still_buy_symbols: set[str] = set()
+            cached_mtm: Optional[float] = None
             for order in pending_orders:
                 sym = order["symbol"]
-                bars = per_symbol_bars.get(sym, {})
-                row = bars.get(ts)
-                if row is None:
+                idx = per_symbol_index[sym].get(ts)
+                if idx is None:
                     # symbol has no bar today; carry the order to the next bar
                     still_pending.append(order)
+                    if order["side"] == "buy":
+                        still_buy_symbols.add(sym)
                     continue
+                row = per_symbol_records[sym][idx]
                 ref_open = float(row.get("open", float("nan")))
                 if ref_open != ref_open or ref_open <= 0:  # NaN or non-positive
                     still_pending.append(order)
+                    if order["side"] == "buy":
+                        still_buy_symbols.add(sym)
                     continue
                 if order["side"] == "buy":
+                    if len(positions) >= strategy.max_positions:
+                        continue
                     fill = costs.fill_price(ref_open, "buy")
+                    if cached_mtm is None:
+                        cached_mtm = _mark_to_market_equity(
+                            cash, positions, ts, per_symbol_index, per_symbol_records
+                        )
                     shares = _compute_position_size(
                         strategy.position_sizing,
-                        equity=_mark_to_market_equity(cash, positions, ts, per_symbol_bars),
+                        equity=cached_mtm,
                         cash=cash,
                         fill_price=fill,
                         open_position_count=len(positions),
                         max_positions=strategy.max_positions,
                     )
-                    if shares <= 0 or len(positions) >= strategy.max_positions:
+                    if shares <= 0:
                         continue
                     notional = shares * fill
                     commission = costs.commission(shares, fill)
                     if notional + commission > cash:
-                        # scale down to what we can afford
                         shares = max(0.0, (cash - commission) / fill)
                         if shares <= 0:
                             continue
                         notional = shares * fill
                         commission = costs.commission(shares, fill)
                     cash -= notional + commission
+                    cached_mtm = None  # portfolio changed; invalidate
                     positions[sym] = Position(
                         symbol=sym,
                         shares=shares,
                         entry_price=fill,
                         entry_date=ts,
-                        entry_bar_index=bar_index_for[sym].get(ts, 0),
+                        entry_bar_index=idx,
                         cost_basis=notional + commission,
                     )
                 elif order["side"] == "sell":
@@ -240,9 +253,10 @@ def run_engine(
                     proceeds = pos.shares * fill
                     commission = costs.commission(pos.shares, fill)
                     cash += proceeds - commission
+                    cached_mtm = None
                     pnl = (proceeds - commission) - pos.cost_basis
                     return_pct = pnl / pos.cost_basis if pos.cost_basis > 0 else 0.0
-                    bars_held = bar_index_for[sym].get(ts, pos.entry_bar_index) - pos.entry_bar_index
+                    bars_held = idx - pos.entry_bar_index
                     closed_trades.append(
                         Trade(
                             symbol=sym,
@@ -258,23 +272,23 @@ def run_engine(
                         )
                     )
             pending_orders = still_pending
+            pending_buy_symbols = still_buy_symbols
 
         # 2. Evaluate exits on currently open positions (using today's close).
         for sym in list(positions.keys()):
-            bars = per_symbol_bars.get(sym, {})
-            row = bars.get(ts)
-            if row is None:
+            idx = per_symbol_index[sym].get(ts)
+            if idx is None:
                 continue
-            df = enriched[sym]
-            idx = bar_index_for[sym].get(ts)
-            prev_row = df.iloc[idx - 1].to_dict() if idx and idx > 0 else None
+            records = per_symbol_records[sym]
+            row = records[idx]
+            prev_row = records[idx - 1] if idx > 0 else None
             pos = positions[sym]
             close = float(row.get("close", float("nan")))
             if close != close:
                 continue
             unrealized = (close / pos.entry_price - 1.0) if pos.entry_price > 0 else 0.0
             trade_state = TradeState(
-                hold_days=idx - pos.entry_bar_index if idx is not None else 0,
+                hold_days=idx - pos.entry_bar_index,
                 unrealized_return=unrealized,
             )
 
@@ -290,43 +304,45 @@ def run_engine(
                 pending_orders.append({"symbol": sym, "side": "sell", "reason": exit_reason})
 
         # 3. Evaluate entries (only if we have headroom).
-        if len(positions) < strategy.max_positions:
-            for sym in strategy.universe:
-                sym = sym.upper()
-                if sym in positions:
+        open_count = len(positions)
+        if open_count < strategy.max_positions:
+            pending_buys = len(pending_buy_symbols)
+            for sym in universe_upper:
+                if sym in positions or sym in pending_buy_symbols:
                     continue
-                if any(o["symbol"] == sym and o["side"] == "buy" for o in pending_orders):
+                idx = per_symbol_index[sym].get(ts)
+                if idx is None:
                     continue
-                bars = per_symbol_bars.get(sym, {})
-                row = bars.get(ts)
-                if row is None:
-                    continue
-                df = enriched[sym]
-                idx = bar_index_for[sym].get(ts)
-                prev_row = df.iloc[idx - 1].to_dict() if idx and idx > 0 else None
+                records = per_symbol_records[sym]
+                row = records[idx]
+                prev_row = records[idx - 1] if idx > 0 else None
                 if evaluate(strategy.entry, row, prev_row):
                     pending_orders.append({"symbol": sym, "side": "buy"})
-                    if len(positions) + sum(1 for o in pending_orders if o["side"] == "buy") >= strategy.max_positions:
+                    pending_buy_symbols.add(sym)
+                    pending_buys += 1
+                    if open_count + pending_buys >= strategy.max_positions:
                         break
 
         # 4. Mark-to-market and record equity.
-        equity = _mark_to_market_equity(cash, positions, ts, per_symbol_bars)
-        equity_records.append((ts, equity))
+        equity_dates.append(ts)
+        equity_vals.append(
+            _mark_to_market_equity(cash, positions, ts, per_symbol_index, per_symbol_records)
+        )
 
     # Force-close any remaining positions at last available close (no slippage on
     # the forced exit — we're past the strategy's control).
     if positions:
         last_ts = union_index[-1]
         for sym, pos in list(positions.items()):
-            bars = per_symbol_bars.get(sym, {})
-            row = bars.get(last_ts)
+            idx = per_symbol_index[sym].get(last_ts)
+            row = per_symbol_records[sym][idx] if idx is not None else None
             close_price = float(row["close"]) if row and "close" in row else pos.entry_price
             commission = costs.commission(pos.shares, close_price)
             proceeds = pos.shares * close_price
             cash += proceeds - commission
             pnl = (proceeds - commission) - pos.cost_basis
             return_pct = pnl / pos.cost_basis if pos.cost_basis > 0 else 0.0
-            bars_held = bar_index_for[sym].get(last_ts, pos.entry_bar_index) - pos.entry_bar_index
+            bars_held = (idx if idx is not None else pos.entry_bar_index) - pos.entry_bar_index
             closed_trades.append(
                 Trade(
                     symbol=sym,
@@ -342,14 +358,14 @@ def run_engine(
                 )
             )
             positions.pop(sym)
-        equity_records[-1] = (last_ts, cash)
+        equity_vals[-1] = cash
 
-    equity_series = pd.Series({ts: val for ts, val in equity_records}, dtype=float).sort_index()
+    equity_series = pd.Series(equity_vals, index=equity_dates, dtype=float)
 
     return BacktestResult(
         strategy_name=strategy.name,
-        start=union_index[0] if len(union_index) else pd.Timestamp("1970-01-01"),
-        end=union_index[-1] if len(union_index) else pd.Timestamp("1970-01-01"),
+        start=union_index[0] if union_index else pd.Timestamp("1970-01-01"),
+        end=union_index[-1] if union_index else pd.Timestamp("1970-01-01"),
         initial_capital=initial_capital,
         final_equity=float(equity_series.iloc[-1]) if not equity_series.empty else initial_capital,
         equity_curve=equity_series,
@@ -362,18 +378,19 @@ def _mark_to_market_equity(
     cash: float,
     positions: Mapping[str, Position],
     ts: pd.Timestamp,
-    per_symbol_bars: Mapping[str, Mapping[pd.Timestamp, dict]],
+    per_symbol_index: Mapping[str, Mapping[pd.Timestamp, int]],
+    per_symbol_records: Mapping[str, List[dict]],
 ) -> float:
     total = cash
     for sym, pos in positions.items():
-        bars = per_symbol_bars.get(sym, {})
-        row = bars.get(ts)
-        if row is None:
+        idx = per_symbol_index[sym].get(ts)
+        if idx is None:
             total += pos.shares * pos.entry_price
         else:
-            close = row.get("close")
+            close = per_symbol_records[sym][idx].get("close")
             try:
-                total += pos.shares * float(close)
+                val = float(close)
+                total += pos.shares * (val if val == val else pos.entry_price)
             except (TypeError, ValueError):
                 total += pos.shares * pos.entry_price
     return total

@@ -1,3 +1,4 @@
+import asyncio
 import logging
 import os
 from typing import Optional
@@ -7,6 +8,15 @@ import asyncpg
 logger = logging.getLogger(__name__)
 
 _POOL: Optional[asyncpg.Pool] = None
+_POOL_LOCK: Optional[asyncio.Lock] = None
+
+
+def _get_pool_lock() -> asyncio.Lock:
+    """Lazily bind lock to the active event loop."""
+    global _POOL_LOCK
+    if _POOL_LOCK is None:
+        _POOL_LOCK = asyncio.Lock()
+    return _POOL_LOCK
 
 
 def get_pg_dsn() -> Optional[str]:
@@ -40,13 +50,29 @@ async def get_pg_pool() -> asyncpg.Pool:
     if _POOL is not None:
         return _POOL
 
-    db_url = get_pg_dsn()
-    if not db_url:
-        raise ValueError("MARKETFLUX_VNEXT_DATABASE_URL or FUNDOS_DATABASE_URL must be set")
+    async with _get_pool_lock():
+        if _POOL is not None:
+            return _POOL
 
-    _POOL = await asyncpg.create_pool(db_url, min_size=1, max_size=5)
-    logger.info("Initialized shared Postgres pool for vNext/FundOS services.")
-    return _POOL
+        db_url = get_pg_dsn()
+        if not db_url:
+            raise ValueError("MARKETFLUX_VNEXT_DATABASE_URL or FUNDOS_DATABASE_URL must be set")
+
+        min_size = int(os.getenv("PG_POOL_MIN_SIZE", "2"))
+        max_size = int(os.getenv("PG_POOL_MAX_SIZE", "15"))
+        command_timeout = float(os.getenv("PG_COMMAND_TIMEOUT", "30"))
+
+        _POOL = await asyncpg.create_pool(
+            db_url,
+            min_size=min_size,
+            max_size=max_size,
+            command_timeout=command_timeout,
+        )
+        logger.info(
+            "Initialized shared Postgres pool (min=%d, max=%d, timeout=%.0fs).",
+            min_size, max_size, command_timeout,
+        )
+        return _POOL
 
 
 async def get_pg_connection() -> PooledConnection:

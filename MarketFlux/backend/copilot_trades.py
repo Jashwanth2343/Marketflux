@@ -98,10 +98,37 @@ async def execute_pending(db, user_id: str, pid: str) -> Dict[str, Any]:
         return {"ok": False, "error": f"Trade already {existing.get('status', 'processed')}."}
 
     import copilot_trading_tools as t
-    name, args = doc["tool"], doc.get("args", {})
+    name, args = doc["tool"], dict(doc.get("args", {}))
     try:
         if name == "place_order":
-            result = await asyncio.to_thread(lambda: t.place_order(**args))
+            # FR4: re-check deterministic compliance against fresh account state at approval time.
+            import compliance_engine
+            sym = (args.get("symbol") or "").strip().upper()
+            snap = await asyncio.to_thread(t.get_pretrade_snapshot, sym, False)
+            est_price = float(args.get("limit_price") or 0) or snap.get("price") or 0.0
+            verdict = compliance_engine.pre_trade_check(
+                symbol=sym,
+                side=(args.get("side") or "").lower(),
+                quantity=float(args.get("quantity") or 0),
+                est_price=est_price,
+                order_type=(args.get("order_type") or "market").lower(),
+                limit_price=float(args.get("limit_price") or 0),
+                account=snap.get("account"),
+                positions=snap.get("positions"),
+            )
+            if verdict.get("decision") == compliance_engine.BLOCK:
+                result = {
+                    "ok": False,
+                    "blocked": True,
+                    "error": f"Blocked by pre-trade compliance at approval: {verdict.get('summary')}",
+                    "compliance": verdict,
+                }
+            else:
+                if (args.get("order_type") or "market").lower() == "market" and snap.get("price", 0) > 0:
+                    args["price_hint"] = snap["price"]
+                result = await asyncio.to_thread(lambda: t.place_order(**args))
+                if result.get("ok"):
+                    result["compliance"] = verdict
         elif name == "close_position":
             result = await asyncio.to_thread(lambda: t.close_position(args.get("symbol", "")))
         elif name == "cancel_all_open_orders":

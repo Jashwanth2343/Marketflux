@@ -94,11 +94,9 @@ def build_ledger_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
     @router.get("/audit/{thesis_id}")
     async def thesis_audit(thesis_id: str, request: Request):
         user_id = await _resolve_user_id_required(request)
-        t = await db[ledger.COLLECTION].find_one({"id": thesis_id, "user_id": user_id})
-        if not t:
+        rows = await ledger.get_audit(db, user_id, thesis_id)
+        if rows is None:
             raise HTTPException(404, "thesis not found")
-        rows = await db[ledger.AUDIT_COLLECTION].find(
-            {"thesis_id": thesis_id}, {"_id": 0}).sort("at", 1).to_list(200)
         return {"items": rows}
 
     @router.post("/grade")
