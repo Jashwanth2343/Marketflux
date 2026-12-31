@@ -20,6 +20,8 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from copilot_agent import run_copilot_agent
+from rate_limit import copilot_rate_limit, limiter
+from runtime_config import copilot_daily_turn_cap, demo_mode, is_development
 
 logger = logging.getLogger(__name__)
 
@@ -132,29 +134,27 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
 
     async def _resolve_user_id(request: Request) -> str:
         user = await get_current_user(request)
-        return user["user_id"] if user else _ANON_ID
-
-    async def _resolve_user_id_required(request: Request) -> str:
-        """Resolve the user id for write endpoints (chat/stream, trade approve,
-        agents CRUD).
-
-        Requires a verified user by DEFAULT — anonymous callers must not share
-        the 'local-copilot' namespace and approve each other's staged trades.
-        The shared anon fallback is opt-in: only when NODE_ENV is explicitly
-        'development'/'dev', so a missing/unset NODE_ENV in any deployed env
-        fails closed (401) rather than silently opening the namespace. In that
-        local-dev mode anonymous turns are still forced into safe
-        confirm-before-trade mode by the chat endpoint.
-        """
-        user = await get_current_user(request)
         if user:
             return user["user_id"]
-        # Require auth by default; only allow the anon fallback when explicitly
-        # running in local dev mode so a missing NODE_ENV in a deployed env never
-        # silently opens the shared namespace to unauthenticated callers.
-        if os.environ.get("NODE_ENV", "").lower() not in ("development", "dev"):
-            raise HTTPException(401, "Authentication required for this endpoint.")
-        return _ANON_ID
+        if is_development():
+            return _ANON_ID
+        raise HTTPException(401, "Authentication required for this endpoint.")
+
+    async def _resolve_user_id_required(request: Request) -> str:
+        """Resolve the user id for write endpoints.
+
+        Anonymous fallback exists only when MARKETFLUX_ENV is development or
+        test. An unset environment (the Render default) requires a real user so
+        visitors cannot share the local-copilot namespace.
+        """
+        return await _resolve_user_id(request)
+
+    def _reject_demo_agents() -> None:
+        if demo_mode():
+            raise HTTPException(
+                403,
+                "Standing agents are disabled in demo mode. Trades stay confirm-before-execute on the shared paper account.",
+            )
 
     @router.get("/status")
     async def copilot_status():
@@ -163,28 +163,28 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
             "ok": True,
             "service": "trading-copilot",
             "paper_only": True,
+            "demo_mode": demo_mode(),
+            "confirm_required": demo_mode(),
+            "standing_agents": not demo_mode(),
             "alpaca_configured": is_alpaca_configured(),
             "disclaimer": "Paper trading only. Educational simulation, not investment advice.",
         }
 
     @router.post("/chat/stream")
+    @limiter.limit(copilot_rate_limit())
     async def copilot_chat_stream(payload: CopilotChatRequest, request: Request):
         message = "".join(c for c in payload.message if c.isprintable() or c in "\n\t\r")
         user_id = await _resolve_user_id_required(request)
         # Per-minute burst guard (Redis-backed when REDIS_URL is set).
         check_copilot_chat_rate_limit(user_id)
-        # Enforce confirm mode for safety — autonomous mode is an opt-in
-        # that requires an authenticated user whose identity can be audited.
-        if not user_id or user_id == _ANON_ID:
+        # Demo mode and anonymous local use cannot turn on auto-execute.
+        if demo_mode() or user_id == _ANON_ID:
             payload = payload.model_copy(update={"confirm": True})
         session_id = payload.session_id or str(uuid.uuid4())
 
         # Per-user daily LLM budget (lean-v1 cost guardrail). One copilot turn
         # fans out to many model calls, so the cap is on turns, not tokens.
-        # Both the budget gate and the history load fail open when Mongo is
-        # unreachable: losing the cap/history for a turn beats taking the whole
-        # copilot down with the legacy datastore.
-        daily_cap = int(os.environ.get("COPILOT_DAILY_TURNS", "50") or 50)
+        daily_cap = copilot_daily_turn_cap()
         if daily_cap > 0:
             from datetime import datetime, timezone
             midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
@@ -277,6 +277,7 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
         return {"items": items}
 
     @router.post("/trades/{pid}/approve")
+    @limiter.limit(copilot_rate_limit())
     async def copilot_trade_approve(pid: str, request: Request):
         """Execute a staged trade after explicit user approval (confirm mode)."""
         import copilot_trades
@@ -323,6 +324,7 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
     # ------------------------------------------------------------------
     @router.get("/agents")
     async def standing_list(request: Request):
+        _reject_demo_agents()
         import copilot_standing
         user_id = await _resolve_user_id(request)
         return {"items": await copilot_standing.list_agents(db, user_id),
@@ -330,6 +332,7 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
 
     @router.post("/agents")
     async def standing_create(payload: StandingAgentCreate, request: Request):
+        _reject_demo_agents()
         import copilot_standing
         user_id = await _resolve_user_id_required(request)
         res = await copilot_standing.create_agent(
@@ -341,18 +344,22 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
 
     @router.put("/agents/{agent_id}")
     async def standing_update(agent_id: str, payload: StandingAgentUpdate, request: Request):
+        _reject_demo_agents()
         import copilot_standing
         user_id = await _resolve_user_id_required(request)
         return await copilot_standing.update_agent(db, user_id, agent_id, payload.model_dump(exclude_none=True))
 
     @router.delete("/agents/{agent_id}")
     async def standing_delete(agent_id: str, request: Request):
+        _reject_demo_agents()
         import copilot_standing
         user_id = await _resolve_user_id_required(request)
         return await copilot_standing.delete_agent(db, user_id, agent_id)
 
     @router.post("/agents/{agent_id}/run")
+    @limiter.limit(copilot_rate_limit())
     async def standing_run_now(agent_id: str, request: Request):
+        _reject_demo_agents()
         import copilot_standing
         user_id = await _resolve_user_id_required(request)
         return await copilot_standing.run_now(db, user_id, agent_id)

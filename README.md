@@ -68,7 +68,7 @@ graph TD
 
 ---
 
-## Local Development
+![MarketFlux](assets/hero.png)
 
 Backend runs on port **8000** using `MarketFlux/backend/venv` (canonical venv):
 
@@ -81,7 +81,11 @@ Frontend runs on port **3000** using `npm` and `craco.config.dev.js`:
 
 ```bash
 cd MarketFlux/frontend
-BROWSER=none HOST=127.0.0.1 PORT=3000 REACT_APP_BACKEND_URL=http://localhost:8000 npx craco start --config craco.config.dev.js
+cp .env.example .env.local
+yarn install
+BROWSER=none HOST=127.0.0.1 PORT=3000 \
+  REACT_APP_BACKEND_URL=http://localhost:8000 \
+  yarn start
 ```
 
 Open `http://localhost:3000`.

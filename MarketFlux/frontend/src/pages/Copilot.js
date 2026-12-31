@@ -17,6 +17,7 @@ function LoadingState() {
 }
 
 export default function Copilot() {
+  const demoMode = useDemoMode();
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get('tab') || 'copilot';
   // Retire 'studio' and map 'proposals' -> 'routines' cleanly
