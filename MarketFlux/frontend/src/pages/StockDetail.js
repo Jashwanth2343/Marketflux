@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { TrendingUp, TrendingDown, ArrowLeft, Zap, BarChart3, DollarSign, Activity, Clock, Star, Target, Users, UserCheck, RefreshCw, LineChart, Loader2, Info, Maximize2 } from 'lucide-react';
+import { TrendingUp, TrendingDown, ArrowLeft, FileText, BarChart3, DollarSign, Activity, Clock, Star, Target, Users, UserCheck, RefreshCw, LineChart, Loader2, Info, Maximize2 } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, ComposedChart, Bar, Cell, ReferenceLine, CartesianGrid } from 'recharts';
 import { useTheme } from '@/contexts/ThemeContext';
 import NewsCard from '@/components/NewsCard';
@@ -37,7 +37,7 @@ function renderMarkdown(text) {
     .replace(/\*(.*?)\*/g, '<em>$1</em>')
     .replace(/^### (.*$)/gm, '<h3>$1</h3>')
     .replace(/^## (.*$)/gm, '<h2>$1</h2>')
-    .replace(/^\- (.*$)/gm, '<li>$1</li>')
+    .replace(/^- (.*$)/gm, '<li>$1</li>')
     .replace(/`([^`]+)`/g, '<code>$1</code>')
     .replace(/\n\n/g, '</p><p>')
     .replace(/\n/g, '<br/>');
@@ -60,7 +60,7 @@ const CustomTooltip = ({ active, payload, label }) => {
     const change = data.change_from_prev;
 
     return (
-      <div className="bg-[#15130F] border border-border p-2 shadow-2xl rounded-none font-mono text-[10px] min-w-[140px] z-50">
+      <div className="bg-popover border border-border p-2 shadow-2xl rounded-none font-mono text-[10px] min-w-[140px] z-50">
         <div className="text-muted-foreground mb-1 border-b border-border/50 pb-1 flex justify-between">
           <span>{label}</span>
           <Clock className="w-3 h-3 opacity-50" />
@@ -73,7 +73,7 @@ const CustomTooltip = ({ active, payload, label }) => {
           {change !== undefined && (
             <div className="flex justify-between gap-4">
               <span className="text-muted-foreground">CHANGE</span>
-              <span className={change >= 0 ? 'text-[#3FB950]' : 'text-[#F85149]'}>
+              <span className={change >= 0 ? 'text-gain' : 'text-loss'}>
                 {change >= 0 ? '+' : ''}{change.toFixed(2)}%
               </span>
             </div>
@@ -241,7 +241,7 @@ export default function StockDetail() {
     script.src = 'https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
     script.type = 'text/javascript';
     script.async = true;
-    script.innerHTML = JSON.stringify({
+    script.textContent = JSON.stringify({
       "autosize": true,
       "symbol": ticker.toUpperCase(),
       "interval": "D",
@@ -330,7 +330,7 @@ export default function StockDetail() {
               <h1 className="text-2xl md:text-4xl font-bold tracking-tighter uppercase text-foreground flex items-center gap-3">
                 {stock.symbol}
                 <button onClick={toggleWatchlist} className="focus:outline-none transition-transform hover:scale-110">
-                  <Star className={`w-6 h-6 ${isWatched ? 'fill-[#E3B85F] dark:text-[#E3B85F] text-[#059669] drop-shadow-[0_0_8px_rgba(227,184,95,0.6)]' : 'text-muted-foreground/50 hover:text-foreground'}`} />
+                  <Star className={`w-6 h-6 ${isWatched ? 'fill-[#E2E8F0] dark:text-primary text-gain drop-shadow-[0_0_8px_rgba(148, 163, 184, 0.6)]' : 'text-muted-foreground/50 hover:text-foreground'}`} />
                 </button>
               </h1>
               {stock.exchange && <Badge variant="outline" className="rounded-none text-[8px] font-mono border-border text-muted-foreground ml-2">{stock.exchange}</Badge>}
@@ -343,7 +343,7 @@ export default function StockDetail() {
           </div>
           <div className="text-right">
             <p className="font-data text-3xl text-foreground">${fmt(stock.price)}</p>
-            <div className={`flex items-center justify-end gap-1 font-data text-sm ${isPositive ? 'dark:text-[#4ADE80] text-[#059669]' : 'text-[#FF3333]'}`}>
+            <div className={`flex items-center justify-end gap-1 font-data text-sm ${isPositive ? 'text-gain' : 'text-loss'}`}>
               {isPositive ? <TrendingUp className="w-4 h-4" /> : <TrendingDown className="w-4 h-4" />}
               {isPositive ? '+' : ''}{fmt(stock.change)} ({isPositive ? '+' : ''}{stock.change_percent?.toFixed(2)}%)
             </div>
@@ -413,8 +413,8 @@ export default function StockDetail() {
                       const pct = (diff / first) * 100;
                       const isUp = pct >= 0;
                       return (
-                        <div className={`px-2 py-1 bg-background/80 backdrop-blur-md border rounded-md font-mono text-[10px] flex items-center gap-1.5 shadow-sm ${isUp ? 'border-[#3FB950]/30 text-[#3FB950]' : 'border-[#F85149]/30 text-[#F85149]'}`}>
-                          <div className={`w-1.5 h-1.5 rounded-full ${isUp ? 'bg-[#3FB950]' : 'bg-[#F85149]'} animate-pulse`} />
+                        <div className={`px-2 py-1 bg-background/80 backdrop-blur-md border rounded-md font-mono text-[10px] flex items-center gap-1.5 shadow-sm ${isUp ? 'border-gain/30 text-gain' : 'border-loss/30 text-loss'}`}>
+                          <div className={`w-1.5 h-1.5 rounded-full ${isUp ? 'bg-gain' : 'bg-loss'} animate-pulse`} />
                           <span className="font-bold">{isUp ? '+' : ''}{pct.toFixed(2)}%</span>
                           <span className="opacity-70 uppercase tracking-tighter">Past {period === '1mo' ? 'Month' : period === '1d' ? 'Day' : period === '1y' ? 'Year' : period}</span>
                         </div>
@@ -432,8 +432,8 @@ export default function StockDetail() {
                     <ComposedChart data={chart} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                       <defs>
                         <linearGradient id="chartGradient" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor={isPositive ? '#3FB950' : '#F85149'} stopOpacity={0.3} />
-                          <stop offset="95%" stopColor={isPositive ? '#3FB950' : '#F85149'} stopOpacity={0} />
+                          <stop offset="5%" stopColor={isPositive ? '#3FB950' : '#EF5350'} stopOpacity={0.3} />
+                          <stop offset="95%" stopColor={isPositive ? '#3FB950' : '#EF5350'} stopOpacity={0} />
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.05)"} />
@@ -487,7 +487,7 @@ export default function StockDetail() {
                         yAxisId="price"
                         type="monotone" 
                         dataKey="close" 
-                        stroke={isPositive ? '#3FB950' : '#F85149'} 
+                        stroke={isPositive ? '#3FB950' : '#EF5350'} 
                         fill="url(#chartGradient)" 
                         strokeWidth={2} 
                         dot={false} 
@@ -502,7 +502,7 @@ export default function StockDetail() {
                         animationDuration={800}
                       >
                         {chart.map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={isPositive ? '#3FB950' : '#F85149'} fillOpacity={0.15} />
+                          <Cell key={`cell-${index}`} fill={isPositive ? '#3FB950' : '#EF5350'} fillOpacity={0.15} />
                         ))}
                       </Bar>
                     </ComposedChart>
@@ -512,8 +512,8 @@ export default function StockDetail() {
               {chart.length > 0 && (
                 <div className="flex flex-wrap gap-x-6 gap-y-2 mt-4 text-[10px] font-mono text-muted-foreground border-t border-border/30 pt-4">
                   <div className="flex items-center gap-1.5"><div className="w-1.5 h-1.5 rounded-full bg-muted-foreground/30"/> Open: <span className="text-foreground tracking-tighter">${fmt(stock?.open)}</span></div>
-                  <div className="flex items-center gap-1.5"><div className="w-1.5 h-1.5 rounded-full bg-[#3FB950]/40"/> High: <span className="text-foreground tracking-tighter">${fmt(stock?.day_high)}</span></div>
-                  <div className="flex items-center gap-1.5"><div className="w-1.5 h-1.5 rounded-full bg-[#F85149]/40"/> Low: <span className="text-foreground tracking-tighter">${fmt(stock?.day_low)}</span></div>
+                  <div className="flex items-center gap-1.5"><div className="w-1.5 h-1.5 rounded-full bg-gain/40"/> High: <span className="text-foreground tracking-tighter">${fmt(stock?.day_high)}</span></div>
+                  <div className="flex items-center gap-1.5"><div className="w-1.5 h-1.5 rounded-full bg-loss/40"/> Low: <span className="text-foreground tracking-tighter">${fmt(stock?.day_low)}</span></div>
                   <div className="flex items-center gap-1.5"><div className="w-1.5 h-1.5 rounded-full bg-muted-foreground/30"/> Prev Close: <span className="text-foreground tracking-tighter">${fmt(stock?.previous_close)}</span></div>
                 </div>
               )}
@@ -524,11 +524,11 @@ export default function StockDetail() {
       </Card>
 
       {/* Flux AI Digest - Moved to Top */}
-      <Card className="rounded-xl border border-primary/40 bg-background/60 backdrop-blur-xl shadow-[0_0_30px_rgba(227,184,95,0.15)] mb-6 relative overflow-hidden" data-testid="ai-digest-section">
+      <Card className="rounded-xl border border-primary/40 bg-background/60 backdrop-blur-xl shadow-[0_0_30px_rgba(148, 163, 184, 0.15)] mb-6 relative overflow-hidden" data-testid="ai-digest-section">
         <div className="absolute inset-0 bg-gradient-to-br from-primary/10 via-transparent to-transparent opacity-50 pointer-events-none" />
         <CardHeader className="pb-2 pt-4 px-5 flex flex-row items-center justify-between relative z-10 border-b border-border/30">
           <CardTitle className="text-sm font-mono uppercase tracking-wider flex items-center gap-2">
-            <Zap className="w-4 h-4 text-primary" /> Flux AI Digest
+            <FileText className="w-4 h-4 text-foreground" /> Research Digest
             <span className="w-2 h-2 rounded-full bg-primary pulse-live" />
           </CardTitle>
           <div className="flex items-center gap-3">
@@ -626,7 +626,7 @@ export default function StockDetail() {
         <Card className="rounded-none border-border dark:bg-card/50 bg-card corner-brackets">
           <CardHeader className="pb-2 pt-3 px-4">
             <CardTitle className="text-sm font-mono uppercase tracking-wider flex items-center gap-2">
-              <DollarSign className="w-4 h-4 text-[#E3B85F]" /> Dividends & Growth
+              <DollarSign className="w-4 h-4 text-primary" /> Dividends & Growth
             </CardTitle>
           </CardHeader>
           <CardContent className="px-4 pb-3">
@@ -646,7 +646,7 @@ export default function StockDetail() {
                     {stock.recent_moves.slice(-5).map((m, i) => (
                       <div key={i} className="flex justify-between py-1 border-b border-border/30 text-[10px]">
                         <span className="font-mono text-muted-foreground">{m.date}</span>
-                        <span className={`font-data ${m.change_pct > 0 ? 'dark:text-[#4ADE80] text-[#059669]' : 'text-[#FF3333]'}`}>
+                        <span className={`font-data ${m.change_pct > 0 ? 'text-gain' : 'text-loss'}`}>
                           {m.change_pct > 0 ? '+' : ''}{m.change_pct}%
                         </span>
                       </div>
@@ -665,7 +665,7 @@ export default function StockDetail() {
         <Card className="rounded-none border-border dark:bg-card/50 bg-card corner-brackets" data-testid="analyst-targets">
           <CardHeader className="pb-2 pt-3 px-4">
             <CardTitle className="text-sm font-mono uppercase tracking-wider flex items-center gap-2">
-              <Target className="w-4 h-4 text-[#9298A6]" /> Analyst Price Targets
+              <Target className="w-4 h-4 text-secondary" /> Analyst Price Targets
               <button
                 title="Price targets are forecasts by Wall Street analysts for where a stock's price may trade in the next 12 months. The bar shows the range from lowest to highest target. The mean (average) target represents the consensus view. The analyst score ranges from 1 (Strong Buy) to 5 (Strong Sell)."
                 className="text-muted-foreground hover:text-foreground transition-colors"
@@ -694,8 +694,8 @@ export default function StockDetail() {
                     const pricePct = ((price - min) / range) * 100;
                     return (
                       <>
-                        <div className="absolute top-0 h-full rounded-full border border-[rgba(227,184,95,0.3)] transition-all duration-500" 
-                             style={{ left: `${lowPct}%`, width: `${highPct - lowPct}%`, background: 'linear-gradient(to right, rgba(227,184,95,0.1), rgba(227,184,95,0.4))' }} />
+                        <div className="absolute top-0 h-full rounded-full border border-primary/20 transition-all duration-500" 
+                             style={{ left: `${lowPct}%`, width: `${highPct - lowPct}%`, background: 'linear-gradient(to right, rgba(148, 163, 184, 0.1), rgba(148, 163, 184, 0.4))' }} />
 
                         {/* Low Target Label */}
                         <div className="absolute top-1/2 -mt-1 w-2 h-2 rounded-full bg-muted-foreground/40 z-10" style={{ left: `${lowPct}%`, transform: 'translateX(-50%)' }} />
@@ -722,11 +722,11 @@ export default function StockDetail() {
                         </div>
 
                         {/* Current Price Marker */}
-                        <div className="absolute top-1/2 -mt-[5px] w-2.5 h-2.5 rounded-full bg-[#E3B85F] shadow-[0_0_8px_rgba(227,184,95,0.6)] z-30 ring-2 ring-background" title={`Current: $${price}`} style={{ left: `${pricePct}%`, transform: 'translateX(-50%)' }} />
+                        <div className="absolute top-1/2 -mt-[5px] w-2.5 h-2.5 rounded-full bg-primary shadow-[0_0_8px_rgba(148, 163, 184, 0.6)] z-30 ring-2 ring-background" title={`Current: $${price}`} style={{ left: `${pricePct}%`, transform: 'translateX(-50%)' }} />
                         <div className="absolute" style={{ left: `${pricePct}%`, bottom: '-46px', transform: 'translateX(-50%)' }}>
                           <div className="flex flex-col items-center bg-background/80 backdrop-blur-sm px-2 py-0.5 rounded border border-border/50">
-                            <span className="text-[9px] font-mono text-[#E3B85F] whitespace-nowrap">Current</span>
-                            <span className="text-[10px] font-mono text-[#E3B85F] font-bold">${price}</span>
+                            <span className="text-[9px] font-mono text-primary whitespace-nowrap">Current</span>
+                            <span className="text-[10px] font-mono text-primary font-bold">${price}</span>
                           </div>
                         </div>
                       </>
@@ -743,7 +743,7 @@ export default function StockDetail() {
                   if (lower === 'strong buy') badgeColor = 'bg-[#00d26a] text-black border-[#00d26a] hover:bg-[#00d26a]/90';
                   else if (lower === 'buy') badgeColor = 'bg-[#1db954] text-black border-[#1db954] hover:bg-[#1db954]/90';
                   else if (lower === 'hold') badgeColor = 'bg-[#f59e0b] text-black border-[#f59e0b] hover:bg-[#f59e0b]/90';
-                  else if (lower === 'sell') badgeColor = 'bg-[#ef4444] text-white border-[#ef4444] hover:bg-[#ef4444]/90';
+                  else if (lower === 'sell') badgeColor = 'bg-loss text-white border-loss hover:bg-loss/90';
                   else if (lower === 'strong sell') badgeColor = 'bg-[#b91c1c] text-white border-[#b91c1c] hover:bg-[#b91c1c]/90';
 
                   return (
@@ -773,7 +773,7 @@ export default function StockDetail() {
         <Card className="rounded-none border-border dark:bg-card/50 bg-card corner-brackets" data-testid="insider-activity">
           <CardHeader className="pb-2 pt-3 px-4">
             <CardTitle className="text-sm font-mono uppercase tracking-wider flex items-center gap-2">
-              <UserCheck className="w-4 h-4 text-[#E3B85F]" /> Insider Activity
+              <UserCheck className="w-4 h-4 text-primary" /> Insider Activity
             </CardTitle>
           </CardHeader>
           <CardContent className="px-4 pb-3">
@@ -796,7 +796,7 @@ export default function StockDetail() {
                     if (typeLower.includes('buy') || typeLower.includes('purchase')) {
                       typeBadge = <Badge className="bg-[#00d26a] text-black rounded font-mono text-[9px] uppercase hover:bg-[#00d26a]">BUY</Badge>;
                     } else if (typeLower.includes('sell') || typeLower.includes('sale')) {
-                      typeBadge = <Badge className="bg-[#ef4444] text-white rounded font-mono text-[9px] uppercase hover:bg-[#ef4444]">SELL</Badge>;
+                      typeBadge = <Badge className="bg-loss text-white rounded font-mono text-[9px] uppercase hover:bg-loss">SELL</Badge>;
                     } else if (typeLower.includes('award') || typeLower.includes('exercise') || typeLower.includes('withhold')) {
                       typeBadge = <Badge className="bg-[#444] text-white rounded font-mono text-[9px] uppercase hover:bg-[#444]">{tx.transaction_type}</Badge>;
                     } else if (tx.transaction_type && tx.transaction_type !== '--') {

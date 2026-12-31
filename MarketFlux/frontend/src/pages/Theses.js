@@ -34,7 +34,7 @@ function formatDate(value) {
 
 function statusTone(status) {
   if (status === 'active') return 'text-emerald-300 border-emerald-400/20 bg-emerald-400/10';
-  if (status === 'retired') return 'text-amber-200 border-amber-400/20 bg-amber-400/10';
+  if (status === 'retired') return 'text-slate-400 border-slate-400/20 bg-slate-400/10';
   return 'text-slate-200 border-white/10 bg-white/5';
 }
 
@@ -114,7 +114,7 @@ export default function Theses({ embedded = false }) {
       <div className="mx-auto max-w-7xl space-y-6">
         <Card className="thesis-panel overflow-hidden rounded-[32px] border-white/10">
           <CardContent className="relative p-6 md:p-8 lg:p-10">
-            <div className="absolute inset-y-0 right-0 hidden w-1/2 bg-[radial-gradient(circle_at_top_right,rgba(146,152,166,0.18),transparent_42%),radial-gradient(circle_at_bottom,rgba(227,184,95,0.12),transparent_35%)] lg:block" />
+            <div className="absolute inset-y-0 right-0 hidden w-1/2 bg-[radial-gradient(circle_at_top_right,rgba(146,152,166,0.18),transparent_42%),radial-gradient(circle_at_bottom,rgba(148, 163, 184, 0.12),transparent_35%)] lg:block" />
             <div className="relative grid gap-6 lg:grid-cols-[1.35fr_0.65fr] lg:items-end">
               <div className="space-y-5">
                 <div className="inline-flex items-center gap-2 rounded-full border border-primary/20 bg-primary/10 px-3 py-1 text-[11px] font-mono uppercase tracking-[0.2em] text-primary">
@@ -186,7 +186,7 @@ export default function Theses({ embedded = false }) {
           <Card className="thesis-panel border-white/10">
             <CardHeader className="pb-3">
               <CardTitle className="flex items-center gap-2 text-base">
-                <FlaskConical className="h-4 w-4 text-amber-300" />
+                <FlaskConical className="h-4 w-4 text-slate-400" />
                 Safe paper trading
               </CardTitle>
             </CardHeader>
@@ -265,7 +265,7 @@ export default function Theses({ embedded = false }) {
                             <Badge variant="outline" className="border-cyan-400/20 bg-cyan-400/10 text-cyan-200">
                               {item.evidence_count || 0} evidence
                             </Badge>
-                            <Badge variant="outline" className="border-amber-400/20 bg-amber-400/10 text-amber-200">
+                            <Badge variant="outline" className="border-slate-400/20 bg-slate-400/10 text-slate-400">
                               {item.open_trade_count || 0} open trades
                             </Badge>
                           </div>

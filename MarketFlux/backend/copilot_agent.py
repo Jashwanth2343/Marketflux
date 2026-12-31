@@ -37,6 +37,7 @@ import copilot_trading_tools as trading
 import copilot_memory
 import copilot_models
 from copilot_code_tool import run_python
+from runtime_config import code_sandbox_enabled, demo_mode
 from ai_service import GEMINI_FLASH, configure_gemini
 
 logger = logging.getLogger(__name__)
@@ -195,7 +196,19 @@ Compute:
 
 def _system_prompt() -> str:
     today = datetime.now(timezone.utc).strftime("%A, %B %d, %Y")
-    return _SYSTEM_TEMPLATE.replace("{{TODAY}}", today)
+    text = _SYSTEM_TEMPLATE.replace("{{TODAY}}", today)
+    if not code_sandbox_enabled():
+        text += (
+            "\n\nPython execution (run_python) is NOT available in this deployment. "
+            "Do not call it. Do arithmetic from the numbers the other tools return."
+        )
+    if demo_mode():
+        text += (
+            "\n\n== PUBLIC DEMO ==\n"
+            "This is a shared paper account. Every trade must be staged for approval. "
+            "Do not claim a trade was sent to the broker until the user approves it."
+        )
+    return text
 
 
 # ---------------------------------------------------------------------------
@@ -257,7 +270,17 @@ _RESEARCH_MODE_TOOLS = [t for t in _ALL_TOOLS if t.__name__ not in trading.EXECU
 
 
 def _tools_for_mode(mode: str):
-    return _RESEARCH_MODE_TOOLS if mode == "research" else _ALL_TOOLS
+    tools = _RESEARCH_TOOLS + _TRADING_TOOLS + _INTELLIGENCE_TOOLS
+    if code_sandbox_enabled():
+        tools = tools + _CODE_TOOLS
+    if mode == "research":
+        return [t for t in tools if t.__name__ not in trading.EXECUTION_TOOLS]
+    return tools
+
+
+def all_tool_names() -> List[str]:
+    """Public list of every registered copilot tool name (for allowlisting)."""
+    return [t.__name__ for t in _ALL_TOOLS]
 
 # name -> callable
 _TOOL_MAP: Dict[str, Any] = {fn.__name__: fn for fn in _ALL_TOOLS}
@@ -278,7 +301,7 @@ def _build_model(system_instruction: str, model_name: str = GEMINI_FLASH, tools=
         model_name=model_name,
         system_instruction=system_instruction,
         safety_settings=safety,
-        tools=tools if tools is not None else _ALL_TOOLS,
+        tools=tools if tools is not None else _tools_for_mode("trade"),
     )
 
 
@@ -287,7 +310,8 @@ _OPENAI_TOOLS_CACHE: Dict[str, List[dict]] = {}
 
 
 def _openai_tool_schemas(mode: str = "trade") -> List[dict]:
-    cached = _OPENAI_TOOLS_CACHE.get(mode)
+    cache_key = f"{mode}:{int(code_sandbox_enabled())}"
+    cached = _OPENAI_TOOLS_CACHE.get(cache_key)
     if cached is not None:
         return cached
     type_map = {float: "number", int: "integer", bool: "boolean", str: "string"}
@@ -304,7 +328,7 @@ def _openai_tool_schemas(mode: str = "trade") -> List[dict]:
             "description": (fn.__doc__ or "").strip()[:1024],
             "parameters": {"type": "object", "properties": props, "required": required},
         }})
-    _OPENAI_TOOLS_CACHE[mode] = schemas
+    _OPENAI_TOOLS_CACHE[cache_key] = schemas
     return schemas
 
 
@@ -337,6 +361,12 @@ async def _exec_tool(name: str, args: Dict[str, Any], db=None, user_id: str = ""
         except Exception as exc:  # noqa: BLE001
             logger.error(f"copilot context tool {name} failed: {exc}")
             return {"ok": False, "error": f"{name} failed: {exc}"}
+
+    if name == "run_python" and not code_sandbox_enabled():
+        return {
+            "ok": False,
+            "error": "Python execution is disabled on this server.",
+        }
 
     func = _TOOL_MAP.get(name) or getattr(agent_tools, name, None)
     if func is None:
@@ -784,6 +814,39 @@ async def _run_one_tool(name, args, db, user_id, confirm, emit, out: List[Any]):
     out.append(result)
 
 
+# Tools that must never fan out concurrently: order execution goes through the
+# compliance gate one at a time, and run_python shares a scratchpad session.
+_SEQUENTIAL_TOOLS = trading.EXECUTION_TOOLS | {"place_order", "run_python"}
+
+
+async def _run_read_tools_parallel(batch, db, user_id, confirm, emit,
+                                   results: Dict[int, Any]):
+    """Fan out a round of read-only tool calls concurrently.
+
+    ``batch`` is a list of ``(slot, name, args)``. All tool_call events are
+    emitted up front so the UI shows every tool as running; executions happen
+    concurrently; results are emitted in reverse call order because the client
+    pairs a tool_result with its newest pending tool_call of the same name —
+    reverse emission keeps that pairing correct even for duplicate names.
+    """
+    for _, name, args in batch:
+        yield emit("tool_call", name=name, label=_tool_label(name, args),
+                   args=_sanitize(args), is_trade=False)
+    settled = await asyncio.gather(
+        *(_exec_tool(name, args, db, user_id, confirm) for _, name, args in batch),
+        return_exceptions=True)
+    for (slot, name, args), result in reversed(list(zip(batch, settled))):
+        if isinstance(result, BaseException):
+            logger.error(f"parallel tool {name} failed: {result}")
+            result = {"ok": False, "error": str(result)}
+        yield emit("tool_result", name=name, ok=bool(result.get("ok", True)),
+                   summary=_result_summary(name, result))
+        insight = _insight_payload(name, result)
+        if insight:
+            yield emit("insight", **insight)
+        results[slot] = result
+
+
 # ---------------------------------------------------------------------------
 # Response-parsing helpers
 # ---------------------------------------------------------------------------
@@ -822,6 +885,7 @@ async def run_copilot_agent(
     model: Optional[str] = None,
     confirm: bool = True,
     mode: str = "trade",
+    tools: Optional[List[str]] = None,
 ) -> AsyncGenerator[str, None]:
     """Run one turn of the trading copilot, streaming SSE events.
 
@@ -832,6 +896,10 @@ async def run_copilot_agent(
 
     Every SSE event includes an ``id:`` field (monotonically increasing per
     turn) so clients can use ``Last-Event-ID`` to detect dropped events.
+
+    tools: optional allowlist of tool ``__name__``s. When given, only those
+        tools are exposed to the model — used to restrict autonomous standing
+        agents (e.g. excluding the run_python sandbox).
     """
     seq: List[int] = [0]  # mutable counter shared with sub-generators
     # Insight/trade events from this turn, inspected at finalize by the
@@ -848,6 +916,8 @@ async def run_copilot_agent(
     yield sse("model", key=resolved.key, label=resolved.label, provider=resolved.provider)
     yield sse("thinking", step="plan", message=f"Reading your portfolio and planning… (via {resolved.label})")
 
+    if demo_mode():
+        confirm = True
     mode = mode if mode in ("trade", "research") else "trade"
     system_prompt = _system_prompt()
     if mode == "research":
@@ -881,10 +951,14 @@ async def run_copilot_agent(
 
     holder: Dict[str, Any] = {"final_text": ""}
     try:
+        # Optional tool allowlist (e.g. standing agents exclude run_python).
+        # Applied at the schema level for both providers so the model can only
+        # ever request an allowed tool.
+        allowed = set(tools) if tools is not None else None
         if resolved.provider == "gemini":
-            sub = _run_gemini(resolved, system_prompt, history, context, message, db, user_id, holder, confirm, sse_fn=sse, mode=mode)
+            sub = _run_gemini(resolved, system_prompt, history, context, message, db, user_id, holder, confirm, sse_fn=sse, mode=mode, allowed_tools=allowed)
         else:
-            sub = _run_openai(resolved, system_prompt, history, context, message, db, user_id, holder, confirm, sse_fn=sse, mode=mode)
+            sub = _run_openai(resolved, system_prompt, history, context, message, db, user_id, holder, confirm, sse_fn=sse, mode=mode, allowed_tools=allowed)
         async for ev in sub:
             yield ev
 
@@ -911,10 +985,8 @@ async def _finalize(db, user_id: str, session_id: str, message: str, final_text:
     if db is None:
         return
     try:
-        await db.copilot_messages.insert_one({
-            "user_id": user_id, "session_id": session_id, "message": message,
-            "response": final_text, "created_at": datetime.now(timezone.utc),
-        })
+        import copilot_store
+        await copilot_store.insert_message(db, user_id, session_id, message, final_text)
     except Exception as exc:
         logger.error(f"copilot db save failed: {exc}")
     copilot_memory.schedule_add_turn(user_id, message, final_text)
@@ -927,9 +999,12 @@ async def _finalize(db, user_id: str, session_id: str, message: str, final_text:
         logger.warning(f"conviction ledger auto-log failed: {exc}")
 
 
-async def _run_gemini(resolved, system_prompt, history, context, message, db, user_id, holder, confirm=False, sse_fn=None, mode="trade"):
+async def _run_gemini(resolved, system_prompt, history, context, message, db, user_id, holder, confirm=False, sse_fn=None, mode="trade", allowed_tools=None):
     """Native Gemini function-calling loop."""
-    model = _build_model(system_prompt, model_name=resolved.model_id, tools=_tools_for_mode(mode))
+    _tools = _tools_for_mode(mode)
+    if allowed_tools is not None:
+        _tools = [t for t in _tools if t.__name__ in allowed_tools]
+    model = _build_model(system_prompt, model_name=resolved.model_id, tools=_tools)
     gemini_history: List[Dict[str, Any]] = []
     for h in (history or [])[-8:]:
         msg, resp = h.get("message", ""), h.get("response", "")
@@ -949,7 +1024,10 @@ async def _run_gemini(resolved, system_prompt, history, context, message, db, us
         calls = _function_calls(response)
         if not calls:
             break
-        function_responses = []
+        _emit = sse_fn or _sse
+        function_responses: List[Optional[Dict[str, Any]]] = []
+        slot_names: Dict[int, str] = {}
+        pending: List[tuple] = []  # (slot, name, args)
         for fc in calls:
             if tool_calls >= MAX_TOOL_CALLS:
                 break
@@ -961,15 +1039,31 @@ async def _run_gemini(resolved, system_prompt, history, context, message, db, us
                 continue
             called_signatures.add(signature)
             tool_calls += 1
-            _emit = sse_fn or _sse
+            function_responses.append(None)
+            slot = len(function_responses) - 1
+            slot_names[slot] = name
+            pending.append((slot, name, args))
+
+        # Read-only tools fan out concurrently; execution/code tools run
+        # sequentially through the compliance-gated path.
+        read_batch = [p for p in pending if p[1] not in _SEQUENTIAL_TOOLS]
+        seq_batch = [p for p in pending if p[1] in _SEQUENTIAL_TOOLS]
+        results: Dict[int, Any] = {}
+        if len(read_batch) > 1:
+            async for ev in _run_read_tools_parallel(read_batch, db, user_id, confirm, _emit, results):
+                yield ev
+        else:
+            seq_batch = read_batch + seq_batch
+        for slot, name, args in seq_batch:
             out: List[Any] = []
             async for ev in _run_one_tool(name, args, db, user_id, confirm, _emit, out):
                 yield ev
-            result = out[0] if out else {"ok": False, "error": "no result"}
-            function_responses.append({"function_response": {"name": name, "response": result}})
+            results[slot] = out[0] if out else {"ok": False, "error": "no result"}
+        for slot, result in results.items():
+            function_responses[slot] = {"function_response": {"name": slot_names[slot], "response": result}}
         if not function_responses:
             break
-        response = await asyncio.to_thread(chat.send_message, {"role": "function", "parts": function_responses})
+        response = await asyncio.to_thread(chat.send_message, function_responses)
 
     if tool_calls >= MAX_TOOL_CALLS and _function_calls(response):
         yield _sse("thinking", step="finalize", message="Wrapping up with what I have…")
@@ -988,7 +1082,7 @@ async def _run_gemini(resolved, system_prompt, history, context, message, db, us
     holder["final_text"] = final_text
 
 
-async def _run_openai(resolved, system_prompt, history, context, message, db, user_id, holder, confirm=False, sse_fn=None, mode="trade"):
+async def _run_openai(resolved, system_prompt, history, context, message, db, user_id, holder, confirm=False, sse_fn=None, mode="trade", allowed_tools=None):
     """OpenAI-compatible tool-calling loop (OpenRouter / NVIDIA NIM)."""
     from openai import AsyncOpenAI
 
@@ -997,6 +1091,8 @@ async def _run_openai(resolved, system_prompt, history, context, message, db, us
     client = AsyncOpenAI(api_key=resolved.api_key, base_url=resolved.base_url,
                          default_headers=headers, timeout=120.0)
     tools = _openai_tool_schemas(mode)
+    if allowed_tools is not None:
+        tools = [s for s in tools if s["function"]["name"] in allowed_tools]
 
     messages: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
     for h in (history or [])[-8:]:
@@ -1032,6 +1128,8 @@ async def _run_openai(resolved, system_prompt, history, context, message, db, us
         messages.append({"role": "assistant", "content": msg.content or "", "tool_calls": [
             {"id": tc.id, "type": "function",
              "function": {"name": tc.function.name, "arguments": tc.function.arguments}} for tc in tcs]})
+        _emit = sse_fn or _sse
+        pending: List[tuple] = []  # (tool_call_id, name, args)
         for tc in tcs:
             name = tc.function.name
             try:
@@ -1047,12 +1145,23 @@ async def _run_openai(resolved, system_prompt, history, context, message, db, us
                 continue
             called.add(signature)
             tool_calls += 1
-            _emit = sse_fn or _sse
+            pending.append((tc.id, name, args))
+
+        read_batch = [p for p in pending if p[1] not in _SEQUENTIAL_TOOLS]
+        seq_batch = [p for p in pending if p[1] in _SEQUENTIAL_TOOLS]
+        results: Dict[Any, Any] = {}
+        if len(read_batch) > 1:
+            async for ev in _run_read_tools_parallel(read_batch, db, user_id, confirm, _emit, results):
+                yield ev
+        else:
+            seq_batch = read_batch + seq_batch
+        for tc_id, name, args in seq_batch:
             out: List[Any] = []
             async for ev in _run_one_tool(name, args, db, user_id, confirm, _emit, out):
                 yield ev
-            result = out[0] if out else {"ok": False, "error": "no result"}
-            messages.append({"role": "tool", "tool_call_id": tc.id,
+            results[tc_id] = out[0] if out else {"ok": False, "error": "no result"}
+        for tc_id, result in results.items():
+            messages.append({"role": "tool", "tool_call_id": tc_id,
                              "content": json.dumps(result, default=str)[:8000]})
 
     if not holder.get("final_text"):
@@ -1066,10 +1175,7 @@ async def _run_openai(resolved, system_prompt, history, context, message, db, us
 
 async def _log_trade(db, user_id: str, payload: Dict[str, Any]) -> None:
     try:
-        await db.copilot_trade_log.insert_one({
-            "user_id": user_id,
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            **payload,
-        })
+        import copilot_store
+        await copilot_store.log_trade(db, user_id, payload)
     except Exception as exc:
         logger.warning(f"copilot trade log failed: {exc}")

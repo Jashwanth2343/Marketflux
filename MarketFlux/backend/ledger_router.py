@@ -15,6 +15,7 @@ from fastapi import APIRouter, Header, HTTPException, Request
 from pydantic import BaseModel, Field
 
 import conviction_ledger as ledger
+from runtime_config import is_development
 
 logger = logging.getLogger(__name__)
 
@@ -39,21 +40,24 @@ def build_ledger_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
     router = APIRouter(prefix="/api/ledger", tags=["ledger"])
 
     async def _resolve_user_id(request: Request) -> str:
-        user = await get_current_user(request)
-        return user["user_id"] if user else _ANON_ID
-
-    async def _resolve_user_id_required(request: Request) -> str:
+        """Reads AND writes require auth in production: theses are personal
+        records, and letting anonymous traffic share the local fallback id
+        would leak one anonymous user's ledger to another. Local/dev keeps
+        the shared id so the app works without login."""
         user = await get_current_user(request)
         if user:
             return user["user_id"]
-        if os.environ.get("NODE_ENV", "").lower() == "production":
-            raise HTTPException(401, "Authentication required for this endpoint.")
-        return _ANON_ID
+        if is_development():
+            return _ANON_ID
+        raise HTTPException(401, "Authentication required for this endpoint.")
+
+    async def _resolve_user_id_required(request: Request) -> str:
+        return await _resolve_user_id(request)
 
     @router.get("/theses")
     async def theses_list(request: Request, status: Optional[str] = None,
                           agent_id: Optional[str] = None, limit: int = 200):
-        user_id = await _resolve_user_id(request)
+        user_id = await _resolve_user_id_required(request)
         items = await ledger.list_theses(db, user_id, status=status,
                                          agent_id=agent_id, limit=limit)
         return {"items": items, "count": len(items)}
@@ -85,17 +89,21 @@ def build_ledger_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
 
     @router.get("/stats")
     async def ledger_stats(request: Request):
-        user_id = await _resolve_user_id(request)
-        return await ledger.get_stats(db, user_id)
+        user_id = await _resolve_user_id_required(request)
+        try:
+            return await ledger.get_stats(db, user_id)
+        except Exception as exc:
+            # DB unreachable (or any backend failure): 503 with a clear
+            # message instead of a raw 500.
+            logger.error("ledger stats failed: %s", exc)
+            raise HTTPException(503, "Ledger database unavailable. Retry shortly.")
 
     @router.get("/audit/{thesis_id}")
     async def thesis_audit(thesis_id: str, request: Request):
-        user_id = await _resolve_user_id(request)
-        t = await db[ledger.COLLECTION].find_one({"id": thesis_id, "user_id": user_id})
-        if not t:
+        user_id = await _resolve_user_id_required(request)
+        rows = await ledger.get_audit(db, user_id, thesis_id)
+        if rows is None:
             raise HTTPException(404, "thesis not found")
-        rows = await db[ledger.AUDIT_COLLECTION].find(
-            {"thesis_id": thesis_id}, {"_id": 0}).sort("at", 1).to_list(200)
         return {"items": rows}
 
     @router.post("/grade")
@@ -107,11 +115,11 @@ def build_ledger_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
         than open. Local/dev without the env var allows manual runs.
         """
         expected = os.environ.get("LEDGER_GRADE_TOKEN", "")
-        prod = os.environ.get("NODE_ENV", "").lower() == "production"
         if expected:
-            if x_grade_token != expected:
+            import hmac
+            if not hmac.compare_digest(x_grade_token or "", expected):
                 raise HTTPException(401, "bad grade token")
-        elif prod:
+        elif not is_development():
             raise HTTPException(503, "LEDGER_GRADE_TOKEN is not configured.")
         return await ledger.grade_all(db)
 

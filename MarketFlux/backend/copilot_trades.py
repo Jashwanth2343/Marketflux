@@ -13,7 +13,7 @@ import asyncio
 import logging
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 logger = logging.getLogger(__name__)
 
@@ -40,16 +40,17 @@ def preview(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
 
 async def stage(db, user_id: str, name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     """Record a pending trade and return a 'staged' result for the agent."""
+    import copilot_store
     pid = str(uuid.uuid4())
     pv = preview(name, args)
-    await db[COLLECTION].insert_one({
+    await copilot_store.insert_pending(db, {
         "id": pid,
         "user_id": user_id,
         "tool": name,
         "args": args,
         "preview": pv,
         "status": "pending",
-        # Store as a real datetime (not ISO string) so the MongoDB TTL index fires.
+        # Real datetime: Postgres timestamptz, or the Mongo TTL index on fallback.
         "created_at": datetime.now(timezone.utc),
     })
     return {
@@ -61,6 +62,13 @@ async def stage(db, user_id: str, name: str, args: Dict[str, Any]) -> Dict[str, 
     }
 
 
+async def list_pending(db, user_id: str) -> List[Dict[str, Any]]:
+    """Staged trades still awaiting approval — lets the UI rehydrate after a
+    page refresh instead of silently losing the approval queue."""
+    import copilot_store
+    return await copilot_store.list_pending(db, user_id)
+
+
 async def execute_pending(db, user_id: str, pid: str) -> Dict[str, Any]:
     """Approve + execute a staged trade against the paper account.
 
@@ -68,31 +76,63 @@ async def execute_pending(db, user_id: str, pid: str) -> Dict[str, Any]:
     "executing" as a mutex, preventing double-execution on rapid double-clicks
     or concurrent tab approvals.
     """
+    from trading_halt import HALT_MESSAGE, is_trading_halted
+    if is_trading_halted():
+        return {"ok": False, "error": HALT_MESSAGE}
+
     # Staleness guard: reject proposals older than 1 hour.
     cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
 
-    doc = await db[COLLECTION].find_one_and_update(
-        {"id": pid, "user_id": user_id, "status": "pending", "created_at": {"$gte": cutoff}},
-        {"$set": {"status": "executing"}},
-        return_document=True,
-    )
+    import copilot_store
+    doc = await copilot_store.claim_pending(db, user_id, pid, cutoff)
     if not doc:
         # Distinguish expired from not-found/already-processed.
-        existing = await db[COLLECTION].find_one({"id": pid, "user_id": user_id}, {"status": 1, "created_at": 1})
+        existing = await copilot_store.get_pending_meta(db, user_id, pid)
         if not existing:
             return {"ok": False, "error": "Trade not found."}
         existing_ts = existing.get("created_at")
         if isinstance(existing_ts, str):
             existing_ts = datetime.fromisoformat(existing_ts)
+        # PyMongo decodes BSON dates as naive UTC; cutoff is aware. Normalize
+        # so the comparison can't raise TypeError on stale approval clicks.
+        if existing_ts is not None and existing_ts.tzinfo is None:
+            existing_ts = existing_ts.replace(tzinfo=timezone.utc)
         if existing_ts and existing_ts < cutoff:
             return {"ok": False, "error": "Trade proposal expired (older than 1 hour). Ask the copilot for a fresh recommendation."}
         return {"ok": False, "error": f"Trade already {existing.get('status', 'processed')}."}
 
     import copilot_trading_tools as t
-    name, args = doc["tool"], doc.get("args", {})
+    name, args = doc["tool"], dict(doc.get("args", {}))
     try:
         if name == "place_order":
-            result = await asyncio.to_thread(lambda: t.place_order(**args))
+            # FR4: re-check deterministic compliance against fresh account state at approval time.
+            import compliance_engine
+            sym = (args.get("symbol") or "").strip().upper()
+            snap = await asyncio.to_thread(t.get_pretrade_snapshot, sym, False)
+            est_price = float(args.get("limit_price") or 0) or snap.get("price") or 0.0
+            verdict = compliance_engine.pre_trade_check(
+                symbol=sym,
+                side=(args.get("side") or "").lower(),
+                quantity=float(args.get("quantity") or 0),
+                est_price=est_price,
+                order_type=(args.get("order_type") or "market").lower(),
+                limit_price=float(args.get("limit_price") or 0),
+                account=snap.get("account"),
+                positions=snap.get("positions"),
+            )
+            if verdict.get("decision") == compliance_engine.BLOCK:
+                result = {
+                    "ok": False,
+                    "blocked": True,
+                    "error": f"Blocked by pre-trade compliance at approval: {verdict.get('summary')}",
+                    "compliance": verdict,
+                }
+            else:
+                if (args.get("order_type") or "market").lower() == "market" and snap.get("price", 0) > 0:
+                    args["price_hint"] = snap["price"]
+                result = await asyncio.to_thread(lambda: t.place_order(**args))
+                if result.get("ok"):
+                    result["compliance"] = verdict
         elif name == "close_position":
             result = await asyncio.to_thread(lambda: t.close_position(args.get("symbol", "")))
         elif name == "cancel_all_open_orders":
@@ -103,20 +143,11 @@ async def execute_pending(db, user_id: str, pid: str) -> Dict[str, Any]:
         logger.error(f"execute_pending {pid} failed: {exc}")
         result = {"ok": False, "error": str(exc)}
 
-    await db[COLLECTION].update_one(
-        {"id": pid},
-        {"$set": {
-            "status": "executed" if result.get("ok") else "failed",
-            "result": result,
-            "executed_at": datetime.now(timezone.utc).isoformat(),
-        }},
-    )
+    await copilot_store.set_pending_result(
+        db, pid, "executed" if result.get("ok") else "failed", result)
     return result
 
 
 async def reject_pending(db, user_id: str, pid: str) -> Dict[str, Any]:
-    res = await db[COLLECTION].update_one(
-        {"id": pid, "user_id": user_id, "status": "pending"},
-        {"$set": {"status": "rejected", "rejected_at": datetime.now(timezone.utc).isoformat()}},
-    )
-    return {"ok": res.modified_count > 0}
+    import copilot_store
+    return {"ok": await copilot_store.mark_rejected(db, user_id, pid)}

@@ -1,278 +1,161 @@
-import { useState, useRef, useEffect, memo } from 'react';
+import { useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { Activity, LayoutDashboard, Briefcase, Sun, Moon, LogIn, LogOut, User, Menu, X, Brain, Plane, Trophy, FlaskConical, BookMarked } from 'lucide-react';
+import { Sun, Moon, LogIn, LogOut, Menu, X } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useAuth } from '@/contexts/AuthContext';
 import { useTheme } from '@/contexts/ThemeContext';
 import SearchBar from '@/components/SearchBar';
+import BrandMark from '@/components/BrandMark';
 
-const navItems = [
-    { path: '/', icon: LayoutDashboard, label: 'Dashboard' },
-    { path: '/intelligence', icon: Brain, label: 'Intelligence' },
-    { path: '/copilot', icon: Plane, label: 'Copilot' },
-    { path: '/ledger', icon: BookMarked, label: 'Ledger' },
-    { path: '/backtest', icon: FlaskConical, label: 'Backtest' },
-    { path: '/portfolio', icon: Briefcase, label: 'Portfolio' },
-    { path: '/leaderboard', icon: Trophy, label: 'Leaderboard' },
+const NAV_ITEMS = [
+  { path: '/', label: 'Markets' },
+  { path: '/intelligence', label: 'Research' },
+  { path: '/copilot', label: 'Agent' },
+  { path: '/ledger', label: 'Ledger' },
+  { path: '/backtest', label: 'Backtest' },
+  { path: '/portfolio', label: 'Portfolio' },
 ];
-
-const TickerTapeWidget = memo(({ isDark }) => {
-  const container = useRef(null);
-  useEffect(() => {
-    const el = container.current;
-    if (!el) return;
-    el.innerHTML = '';
-    const script = document.createElement('script');
-    script.src = 'https://s3.tradingview.com/external-embedding/embed-widget-ticker-tape.js';
-    script.async = true;
-    script.innerHTML = JSON.stringify({
-      symbols: [
-        { proName: 'FOREXCOM:SPXUSD', title: 'S&P 500' },
-        { proName: 'FOREXCOM:NSXUSD', title: 'Nasdaq 100' },
-        { proName: 'FX_IDC:EURUSD', title: 'EUR/USD' },
-        { proName: 'BITSTAMP:BTCUSD', title: 'Bitcoin' },
-        { proName: 'BITSTAMP:ETHUSD', title: 'Ethereum' },
-      ],
-      showSymbolLogo: true,
-      isTransparent: true,
-      displayMode: 'adaptive',
-      colorTheme: isDark ? 'dark' : 'light',
-      locale: 'en',
-    });
-    el.appendChild(script);
-  }, [isDark]);
-
-  return (
-    <div
-      className="tradingview-widget-container border-b border-border/40 bg-background/50 w-full overflow-hidden"
-      style={{ height: '46px' }}
-    >
-      <div className="tradingview-widget-container__widget" ref={container} />
-    </div>
-  );
-});
-
-function MarketStatusDot() {
-  const [isOpen, setIsOpen] = useState(null);
-  useEffect(() => {
-    const now = new Date();
-    const et = new Date(now.toLocaleString('en-US', { timeZone: 'America/New_York' }));
-    const day = et.getDay();
-    const h = et.getHours() + et.getMinutes() / 60;
-    setIsOpen(day >= 1 && day <= 5 && h >= 9.5 && h < 16);
-  }, []);
-  if (isOpen === null) return null;
-  return (
-    <div className={`hidden lg:flex items-center gap-1.5 px-2 py-1 rounded-full text-[9px] font-mono uppercase tracking-wider border ${
-      isOpen
-        ? 'border-[rgba(227,184,95,0.2)] bg-[rgba(227,184,95,0.06)] text-[#E3B85F]'
-        : 'border-[rgba(255,255,255,0.08)] bg-[rgba(255,255,255,0.03)] text-[rgba(255,255,255,0.35)]'
-    }`}>
-      <span className={`w-1.5 h-1.5 rounded-full ${isOpen ? 'bg-[#E3B85F] pulse-live' : 'bg-[rgba(255,255,255,0.3)]'}`} />
-      {isOpen ? 'Live' : 'Closed'}
-    </div>
-  );
-}
 
 export default function TopNav() {
   const location = useLocation();
-  const { user, logout, loginWithGoogle } = useAuth();
+  const { user, logout } = useAuth();
   const { isDark, toggleTheme } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
 
-    const isActive = (path) => {
-        if (path === '/') return location.pathname === '/';
-        return location.pathname === path || location.pathname.startsWith(`${path}/`);
-    };
+  const isActive = (path) => {
+    if (path === '/') return location.pathname === '/';
+    return location.pathname === path || location.pathname.startsWith(`${path}/`);
+  };
 
   return (
-    <div className="w-full flex flex-col z-50 sticky top-0 backdrop-blur-md border-b border-border/60"
-      style={{ background: 'rgba(9,14,11,0.92)' }}>
-      <TickerTapeWidget isDark={isDark} />
-
-      {/* Main Nav */}
-      <header className="flex items-center justify-between px-4 py-2.5 gap-3" data-testid="app-header">
-
-        {/* Left: Logo */}
-        <div className="flex items-center gap-5 flex-shrink-0">
-          <Link to="/" className="flex items-center gap-2 group" data-testid="logo-link">
-            <Activity
-              className="w-5 h-5 text-[#E3B85F] transition-all duration-300 group-hover:drop-shadow-[0_0_8px_rgba(227,184,95,0.8)]"
-            />
-            <span className="font-mono text-base font-bold tracking-tight text-[#E3B85F] hidden sm:inline"
-              style={{ textShadow: '0 0 12px rgba(227,184,95,0.3)' }}>
-              MARKET FLUX
+    <header
+      className="sticky top-0 z-50 w-full border-b border-border bg-background/95 backdrop-blur-sm"
+      data-testid="app-header"
+    >
+      <div className="flex h-14 items-center justify-between gap-4 px-4 md:px-6">
+        {/* Left: Brand + flat nav (Liquid-style single row) */}
+        <div className="flex items-center gap-7 min-w-0">
+          <Link
+            to="/"
+            className="flex items-center gap-2 text-foreground flex-shrink-0 hover:opacity-80 transition-opacity"
+            data-testid="logo-link"
+          >
+            <BrandMark className="w-5 h-5" />
+            <span className="text-[15px] font-semibold tracking-tight hidden sm:inline">
+              MarketFlux
             </span>
           </Link>
-          <MarketStatusDot />
+
+          <nav className="hidden lg:flex items-center gap-1" aria-label="Primary">
+            {NAV_ITEMS.map(({ path, label }) => {
+              const active = isActive(path);
+              return (
+                <Link
+                  key={path}
+                  to={path}
+                  className={`px-3 py-1.5 text-[13px] font-medium rounded-md transition-colors ${
+                    active
+                      ? 'text-foreground bg-muted'
+                      : 'text-muted-foreground hover:text-foreground hover:bg-muted/50'
+                  }`}
+                >
+                  {label}
+                </Link>
+              );
+            })}
+          </nav>
         </div>
 
-        {/* Center: Desktop Nav */}
-        <nav className="hidden lg:flex items-center gap-0.5 flex-1 justify-center">
-          {navItems.map(({ path, icon: Icon, label }) => {
-            const active = isActive(path);
-            return (
-              <Link
-                key={path}
-                to={path}
-                className={`relative flex items-center gap-1.5 px-3 py-2 text-[11px] font-mono uppercase tracking-wider rounded-md transition-all duration-150 ${
-                  active
-                    ? 'text-[#E3B85F] bg-[rgba(227,184,95,0.08)]'
-                    : 'text-[rgba(255,255,255,0.45)] hover:text-[rgba(255,255,255,0.9)] hover:bg-[rgba(255,255,255,0.05)]'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {label}
-                {active && (
-                  <span className="absolute bottom-0 left-2 right-2 h-px bg-[#E3B85F] rounded-full"
-                    style={{ boxShadow: '0 0 6px rgba(227,184,95,0.6)' }} />
-                )}
-              </Link>
-            );
-          })}
-        </nav>
-
-        {/* Right: Search + Theme + Auth */}
-        <div className="flex items-center gap-2 flex-shrink-0">
-          {/* Search — desktop */}
-          <div className="hidden md:flex w-44 lg:w-52 xl:w-64">
+        {/* Right: Search + theme + auth */}
+        <div className="flex items-center gap-2.5 flex-shrink-0">
+          <div className="hidden md:block w-52 xl:w-64">
             <SearchBar />
           </div>
 
-          {/* Theme toggle */}
-          <Button
-            variant="ghost"
-            size="icon"
+          <button
+            type="button"
             onClick={toggleTheme}
-            className="w-8 h-8 rounded-md text-[rgba(255,255,255,0.4)] hover:text-[rgba(255,255,255,0.9)] hover:bg-[rgba(255,255,255,0.06)] transition-all"
+            className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+            aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
           >
-            {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-          </Button>
+            {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+          </button>
 
-          {/* Auth — desktop */}
-          <div className="hidden lg:flex items-center gap-2">
-            {user ? (
-              <>
-                <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-[rgba(227,184,95,0.05)] border border-[rgba(227,184,95,0.12)]">
-                  <div className="w-5 h-5 rounded-full bg-[rgba(227,184,95,0.15)] flex items-center justify-center">
-                    <User className="w-3 h-3 text-[#E3B85F]" />
-                  </div>
-                  <span className="text-[10px] font-mono text-[rgba(255,255,255,0.6)] max-w-[100px] truncate">
-                    {user.name || user.email}
-                  </span>
-                </div>
-                <Button
-                  data-testid="logout-btn"
-                  variant="ghost"
-                  size="sm"
-                  onClick={logout}
-                  className="text-[10px] font-mono uppercase tracking-wider gap-1.5 text-[rgba(255,255,255,0.35)] hover:text-[#FF5555] hover:bg-[rgba(255,51,51,0.08)] transition-all px-2.5 h-8"
-                >
-                  <LogOut className="w-3 h-3" /> Logout
-                </Button>
-              </>
-            ) : (
-              <>
-                <Link to="/auth">
-                  <Button
-                    data-testid="login-nav-btn"
-                    variant="ghost"
-                    size="sm"
-                    className="text-[10px] font-mono uppercase tracking-wider gap-1.5 text-[rgba(255,255,255,0.45)] hover:text-[#E3B85F] hover:bg-[rgba(227,184,95,0.06)] transition-all px-3 h-8"
-                  >
-                    <LogIn className="w-3 h-3" /> Login
-                  </Button>
-                </Link>
-                <Button
-                  data-testid="google-login-sidebar-btn"
-                  size="sm"
-                  onClick={loginWithGoogle}
-                  className="text-[10px] font-mono uppercase tracking-wider h-8 px-3 transition-all duration-200"
-                  style={{
-                    background: '#E3B85F',
-                    color: '#000',
-                    boxShadow: '0 0 12px rgba(227,184,95,0.2)'
-                  }}
-                >
-                  Sign In
-                </Button>
-              </>
-            )}
-          </div>
+          {user ? (
+            <div className="hidden sm:flex items-center gap-1.5 pl-1">
+              <span className="inline-flex h-8 items-center gap-2 rounded-full border border-border bg-card px-3 text-xs font-medium text-foreground">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#1ED49F]" />
+                <span className="max-w-[110px] truncate">{user.name || user.email}</span>
+              </span>
+              <button
+                type="button"
+                onClick={logout}
+                className="inline-flex h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+                aria-label="Sign out"
+                title="Sign out"
+              >
+                <LogOut className="h-4 w-4" />
+              </button>
+            </div>
+          ) : (
+            <Link to="/auth" className="hidden sm:inline-flex">
+              <Button size="sm" className="h-8 rounded-full px-4 text-xs font-medium">
+                <LogIn className="mr-1.5 h-3.5 w-3.5" />
+                Sign in
+              </Button>
+            </Link>
+          )}
 
-          {/* Mobile menu toggle */}
-          <Button
-            data-testid="mobile-menu-toggle"
-            variant="ghost"
-            size="icon"
-            className="lg:hidden w-8 h-8 rounded-md text-[#E3B85F] hover:bg-[rgba(227,184,95,0.08)]"
-            onClick={() => setMobileOpen(!mobileOpen)}
+          <button
+            type="button"
+            onClick={() => setMobileOpen((v) => !v)}
+            className="inline-flex lg:hidden h-8 w-8 items-center justify-center rounded-md text-muted-foreground hover:text-foreground hover:bg-muted/60"
+            aria-label="Toggle menu"
           >
-            {mobileOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-          </Button>
+            {mobileOpen ? <X className="h-4 w-4" /> : <Menu className="h-4 w-4" />}
+          </button>
         </div>
-      </header>
+      </div>
 
-      {/* Mobile Dropdown */}
+      {/* Mobile nav drawer */}
       {mobileOpen && (
-        <div
-          className="lg:hidden absolute top-full left-0 w-full border-b border-border/60 p-4 flex flex-col gap-3 shadow-2xl z-50"
-          style={{ background: 'rgba(9,14,11,0.97)', backdropFilter: 'blur(20px)' }}
-        >
-          <div className="w-full">
+        <div className="lg:hidden border-t border-border bg-background px-4 py-3 space-y-2">
+          <div className="md:hidden pb-2">
             <SearchBar />
           </div>
           <nav className="grid grid-cols-2 gap-1">
-            {navItems.map(({ path, icon: Icon, label }) => (
-              <Link
-                key={path}
-                to={path}
-                onClick={() => setMobileOpen(false)}
-                className={`flex items-center gap-2.5 px-3 py-2.5 text-xs font-mono uppercase tracking-wider rounded-md transition-colors ${
-                  isActive(path)
-                    ? 'bg-[rgba(227,184,95,0.1)] text-[#E3B85F] border border-[rgba(227,184,95,0.2)]'
-                    : 'text-[rgba(255,255,255,0.5)] hover:bg-[rgba(255,255,255,0.05)] hover:text-white border border-transparent'
-                }`}
-              >
-                <Icon className="w-3.5 h-3.5" />
-                {label}
-              </Link>
-            ))}
+            {NAV_ITEMS.map(({ path, label }) => {
+              const active = isActive(path);
+              return (
+                <Link
+                  key={path}
+                  to={path}
+                  onClick={() => setMobileOpen(false)}
+                  className={`px-3 py-2 text-sm font-medium rounded-md ${
+                    active ? 'bg-muted text-foreground' : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {label}
+                </Link>
+              );
+            })}
           </nav>
-          <div className="pt-3 border-t border-[rgba(255,255,255,0.06)] flex flex-col gap-2">
+          <div className="pt-2 border-t border-border flex items-center justify-between">
             {user ? (
               <>
-                <div className="flex items-center gap-2 px-2 py-1.5 rounded-md bg-[rgba(227,184,95,0.05)]">
-                  <User className="w-3.5 h-3.5 text-[#E3B85F]" />
-                  <span className="text-xs font-mono text-[rgba(255,255,255,0.5)] truncate">{user.name || user.email}</span>
-                </div>
-                <Button
-                  variant="outline"
-                  className="w-full text-xs font-mono text-[#FF5555] border-[rgba(255,51,51,0.2)] hover:bg-[rgba(255,51,51,0.08)] gap-2 justify-start"
-                  onClick={() => { logout(); setMobileOpen(false); }}
-                >
-                  <LogOut className="w-3.5 h-3.5" /> Logout
+                <span className="text-xs text-muted-foreground truncate">{user.name || user.email}</span>
+                <Button variant="outline" size="sm" onClick={() => { logout(); setMobileOpen(false); }}>
+                  Sign out
                 </Button>
               </>
             ) : (
-              <>
-                <Link to="/auth" onClick={() => setMobileOpen(false)}>
-                  <Button variant="outline" className="w-full text-xs font-mono text-[rgba(255,255,255,0.5)] border-[rgba(255,255,255,0.1)] gap-2 justify-start">
-                    <LogIn className="w-3.5 h-3.5" /> Login with Email
-                  </Button>
-                </Link>
-                <Button
-                  className="w-full text-xs font-mono gap-2 justify-start"
-                  style={{ background: '#E3B85F', color: '#000' }}
-                  onClick={() => { loginWithGoogle(); setMobileOpen(false); }}
-                >
-                  Continue with Google
-                </Button>
-              </>
+              <Link to="/auth" onClick={() => setMobileOpen(false)} className="w-full">
+                <Button size="sm" className="w-full rounded-full">Sign in</Button>
+              </Link>
             )}
           </div>
         </div>
       )}
-    </div>
+    </header>
   );
 }

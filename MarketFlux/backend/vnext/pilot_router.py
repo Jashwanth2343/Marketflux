@@ -20,7 +20,6 @@ from .pilot import (
     Personality,
     PersonalityRiskPolicy,
     ProposalStatus,
-    SEED_PERSONALITIES,
     apply_user_override,
     delete_personality,
     expire_overdue_proposals,
@@ -36,7 +35,6 @@ from .pilot.pilot_engine import (
     propose_trades,
 )
 from .pilot.personality import (
-    PERSONALITY_COLLECTION,
     SYSTEM_USER_ID,
     clone_seed_for_user,
     ensure_seed_personalities,
@@ -44,7 +42,6 @@ from .pilot.personality import (
     set_visibility,
 )
 from .pilot.trade_proposals import (
-    AUDIT_COLLECTION,
     get_proposal,
     list_audit_events_for_proposal,
     list_proposals,
@@ -659,6 +656,10 @@ def build_pilot_router(db, get_current_user: Callable[[Request], Any]) -> APIRou
 async def _safe_execute(db, proposal_id: str, user_id: str) -> None:
     """Background task wrapper that swallows + logs exceptions."""
     try:
+        from trading_halt import is_trading_halted
+        if is_trading_halted():
+            logger.warning("pilot execute skipped for proposal %s: trading halted by kill switch", proposal_id)
+            return
         await execute_approved(db, proposal_id, user_id)
     except Exception as exc:
         logger.exception(f"pilot background execute failed for proposal {proposal_id}: {exc}")

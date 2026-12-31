@@ -10,18 +10,99 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 import uuid
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from copilot_agent import run_copilot_agent
+from rate_limit import copilot_rate_limit, limiter
+from runtime_config import copilot_daily_turn_cap, demo_mode, is_development
 
 logger = logging.getLogger(__name__)
 
 _ANON_ID = "local-copilot"
+
+
+# ---------------------------------------------------------------------------
+# Per-minute rate limiter for copilot chat turns.
+#
+# Redis-backed sliding window when REDIS_URL is set (shared across replicas /
+# processes), otherwise an in-memory per-process token bucket. This sits in
+# front of the /chat/stream endpoint so one client can't burn the Gemini key
+# with bursts; the coarser daily-turn budget inside the endpoint is unchanged.
+# ---------------------------------------------------------------------------
+_rl_redis_client = None
+_rl_redis_failed = False
+_chat_buckets: Dict[str, List[float]] = {}
+
+
+def _get_rl_redis():
+    """Redis client for the rate limiter, or None when REDIS_URL is unset or
+    unreachable (falls back to in-memory buckets)."""
+    global _rl_redis_client, _rl_redis_failed
+    url = os.environ.get("REDIS_URL", "").strip()
+    if not url or _rl_redis_failed:
+        return None
+    if _rl_redis_client is None:
+        try:
+            import redis
+            client = redis.Redis.from_url(
+                url, socket_connect_timeout=1, socket_timeout=1, decode_responses=True
+            )
+            client.ping()
+            _rl_redis_client = client
+        except Exception as exc:
+            logger.warning("copilot rate limiter: Redis unavailable, using in-memory buckets: %s", exc)
+            _rl_redis_failed = True
+            return None
+    return _rl_redis_client
+
+
+def check_copilot_chat_rate_limit(user_id: str) -> None:
+    """Enforce COPILOT_CHAT_PER_MINUTE (default 20) sliding-window limit.
+
+    Raises HTTPException(429) with a Retry-After header when exceeded.
+    """
+    try:
+        limit = int(os.environ.get("COPILOT_CHAT_PER_MINUTE", "20") or 20)
+    except ValueError:
+        limit = 20
+    if limit <= 0:
+        return
+    window = 60.0
+    now = time.monotonic()
+    detail = f"Copilot chat rate limit exceeded ({limit}/min). Slow down and retry."
+
+    client = _get_rl_redis()
+    if client is not None:
+        key = f"mf:rl:copilot_chat:{user_id}"
+        try:
+            pipe = client.pipeline()
+            pipe.zremrangebyscore(key, 0, now - window)
+            pipe.zadd(key, {repr(now): now})
+            pipe.zcard(key)
+            pipe.expire(key, 65)
+            _, _, count, _ = pipe.execute()
+            if count > limit:
+                raise HTTPException(429, detail, headers={"Retry-After": "60"})
+            return
+        except HTTPException:
+            raise
+        except Exception as exc:
+            logger.warning("copilot rate limiter: Redis error, falling back to memory: %s", exc)
+
+    bucket = _chat_buckets.setdefault(user_id, [])
+    cutoff = now - window
+    while bucket and bucket[0] <= cutoff:
+        bucket.pop(0)
+    if len(bucket) >= limit:
+        retry_after = max(1, int(bucket[0] + window - now) + 1)
+        raise HTTPException(429, detail, headers={"Retry-After": str(retry_after)})
+    bucket.append(now)
 
 
 class CopilotChatRequest(BaseModel):
@@ -52,25 +133,27 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
 
     async def _resolve_user_id(request: Request) -> str:
         user = await get_current_user(request)
-        return user["user_id"] if user else _ANON_ID
-
-    async def _resolve_user_id_required(request: Request) -> str:
-        """Resolve the user id for write endpoints (chat/stream, trade approve,
-        agents CRUD).
-
-        In PRODUCTION this requires a verified user — anonymous callers must not
-        share the 'local-copilot' namespace and approve each other's staged
-        trades. In local/dev (NODE_ENV != 'production') we fall back to the shared
-        anon id so a missing/expired session never fully bricks the copilot;
-        anonymous turns are forced into safe confirm-before-trade mode by the
-        chat endpoint regardless.
-        """
-        user = await get_current_user(request)
         if user:
             return user["user_id"]
-        if os.environ.get("NODE_ENV", "").lower() == "production":
-            raise HTTPException(401, "Authentication required for this endpoint.")
-        return _ANON_ID
+        if is_development():
+            return _ANON_ID
+        raise HTTPException(401, "Authentication required for this endpoint.")
+
+    async def _resolve_user_id_required(request: Request) -> str:
+        """Resolve the user id for write endpoints.
+
+        Anonymous fallback exists only when MARKETFLUX_ENV is development or
+        test. An unset environment (the Render default) requires a real user so
+        visitors cannot share the local-copilot namespace.
+        """
+        return await _resolve_user_id(request)
+
+    def _reject_demo_agents() -> None:
+        if demo_mode():
+            raise HTTPException(
+                403,
+                "Standing agents are disabled in demo mode. Trades stay confirm-before-execute on the shared paper account.",
+            )
 
     @router.get("/status")
     async def copilot_status():
@@ -79,28 +162,35 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
             "ok": True,
             "service": "trading-copilot",
             "paper_only": True,
+            "demo_mode": demo_mode(),
+            "confirm_required": demo_mode(),
+            "standing_agents": not demo_mode(),
             "alpaca_configured": is_alpaca_configured(),
             "disclaimer": "Paper trading only. Educational simulation, not investment advice.",
         }
 
     @router.post("/chat/stream")
+    @limiter.limit(copilot_rate_limit())
     async def copilot_chat_stream(payload: CopilotChatRequest, request: Request):
         message = "".join(c for c in payload.message if c.isprintable() or c in "\n\t\r")
         user_id = await _resolve_user_id_required(request)
-        # Enforce confirm mode for safety — autonomous mode is an opt-in
-        # that requires an authenticated user whose identity can be audited.
-        if not user_id or user_id == _ANON_ID:
+        # Per-minute burst guard (Redis-backed when REDIS_URL is set).
+        check_copilot_chat_rate_limit(user_id)
+        # Demo mode and anonymous local use cannot turn on auto-execute.
+        if demo_mode() or user_id == _ANON_ID:
             payload = payload.model_copy(update={"confirm": True})
         session_id = payload.session_id or str(uuid.uuid4())
 
         # Per-user daily LLM budget (lean-v1 cost guardrail). One copilot turn
         # fans out to many model calls, so the cap is on turns, not tokens.
-        daily_cap = int(os.environ.get("COPILOT_DAILY_TURNS", "50") or 50)
+        daily_cap = copilot_daily_turn_cap()
         if daily_cap > 0:
-            from datetime import datetime, timezone
-            midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
-            turns_today = await db.copilot_messages.count_documents(
-                {"user_id": user_id, "created_at": {"$gte": midnight}})
+            try:
+                import copilot_store
+                turns_today = await copilot_store.count_turns_today(db, user_id)
+            except Exception as exc:
+                logger.warning(f"copilot daily-cap check skipped, store unreachable: {exc}")
+                turns_today = 0
             if turns_today >= daily_cap:
                 raise HTTPException(
                     429,
@@ -108,10 +198,12 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
                     "raise COPILOT_DAILY_TURNS to change it.",
                 )
 
-        history = await db.copilot_messages.find(
-            {"user_id": user_id, "session_id": session_id}
-        ).sort("created_at", -1).limit(8).to_list(8)
-        history.reverse()
+        try:
+            import copilot_store
+            history = await copilot_store.recent_history(db, user_id, session_id, limit=8)
+        except Exception as exc:
+            logger.warning(f"copilot history load skipped, store unreachable: {exc}")
+            history = []
 
         async def _stream_with_disconnect_guard():
             """Wrap the agent generator so we stop as soon as the client disconnects.
@@ -173,7 +265,16 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
         import copilot_enrich
         return await copilot_enrich.enrich_positions()
 
+    @router.get("/trades/pending")
+    async def copilot_trades_pending(request: Request):
+        """Staged trades awaiting approval, so the queue survives a refresh."""
+        import copilot_trades
+        user_id = await _resolve_user_id(request)
+        items = await copilot_trades.list_pending(db, user_id)
+        return {"items": items}
+
     @router.post("/trades/{pid}/approve")
+    @limiter.limit(copilot_rate_limit())
     async def copilot_trade_approve(pid: str, request: Request):
         """Execute a staged trade after explicit user approval (confirm mode)."""
         import copilot_trades
@@ -220,6 +321,7 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
     # ------------------------------------------------------------------
     @router.get("/agents")
     async def standing_list(request: Request):
+        _reject_demo_agents()
         import copilot_standing
         user_id = await _resolve_user_id(request)
         return {"items": await copilot_standing.list_agents(db, user_id),
@@ -227,6 +329,7 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
 
     @router.post("/agents")
     async def standing_create(payload: StandingAgentCreate, request: Request):
+        _reject_demo_agents()
         import copilot_standing
         user_id = await _resolve_user_id_required(request)
         res = await copilot_standing.create_agent(
@@ -238,18 +341,22 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
 
     @router.put("/agents/{agent_id}")
     async def standing_update(agent_id: str, payload: StandingAgentUpdate, request: Request):
+        _reject_demo_agents()
         import copilot_standing
         user_id = await _resolve_user_id_required(request)
         return await copilot_standing.update_agent(db, user_id, agent_id, payload.model_dump(exclude_none=True))
 
     @router.delete("/agents/{agent_id}")
     async def standing_delete(agent_id: str, request: Request):
+        _reject_demo_agents()
         import copilot_standing
         user_id = await _resolve_user_id_required(request)
         return await copilot_standing.delete_agent(db, user_id, agent_id)
 
     @router.post("/agents/{agent_id}/run")
+    @limiter.limit(copilot_rate_limit())
     async def standing_run_now(agent_id: str, request: Request):
+        _reject_demo_agents()
         import copilot_standing
         user_id = await _resolve_user_id_required(request)
         return await copilot_standing.run_now(db, user_id, agent_id)
@@ -258,9 +365,8 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
     async def copilot_trades(request: Request, limit: int = 25):
         """Recent trades the agent has executed (for the activity history)."""
         user_id = await _resolve_user_id(request)
-        rows = await db.copilot_trade_log.find(
-            {"user_id": user_id}, {"_id": 0}
-        ).sort("timestamp", -1).limit(min(limit, 100)).to_list(min(limit, 100))
+        import copilot_store
+        rows = await copilot_store.recent_trades(db, user_id, limit)
         return {"items": rows}
 
     return router

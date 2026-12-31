@@ -174,3 +174,65 @@ def test_window_return_with_entry_anchor():
 
 def test_window_return_empty_window():
     assert window_return_pct(CLOSES, "2026-02-01", "2026-02-10") == 0.0
+
+
+def test_grade_all_fetches_spy_once_and_runs_concurrently():
+    import asyncio
+    from unittest.mock import patch
+    import conviction_ledger
+
+    open_rows = [
+        {"id": "t1", "user_id": "u1", "agent_id": "h", "ticker": "AAPL", "direction": "long",
+         "entry_date": "2026-01-02", "entry_price": 100.0, "price_target": 110.0,
+         "invalidation_price": None, "invalidation_date": "2026-04-02", "status": "open"},
+        {"id": "t2", "user_id": "u1", "agent_id": "h", "ticker": "NVDA", "direction": "long",
+         "entry_date": "2026-01-02", "entry_price": 100.0, "price_target": 108.0,
+         "invalidation_price": None, "invalidation_date": "2026-04-02", "status": "open"},
+    ]
+    fetched = []
+
+    async def fake_fetch(symbol, start, end):
+        fetched.append(symbol)
+        if symbol == "SPY":
+            return [("2026-01-02", 500.0), ("2026-01-05", 505.0)]
+        return [("2026-01-02", 100.0), ("2026-01-05", 112.0)]
+
+    class FakeCursor:
+        def __init__(self, items):
+            self._items = items
+
+        async def to_list(self, _n):
+            return list(self._items)
+
+    class FakeCollection:
+        def __init__(self, items=None):
+            self._items = items or []
+            self.updates = []
+
+        def find(self, *_a, **_kw):
+            return FakeCursor(self._items)
+
+        async def update_one(self, query, update):
+            self.updates.append((query, update))
+
+        async def insert_one(self, doc):
+            self._items.append(doc)
+
+        async def bulk_write(self, *_a, **_kw):
+            return None
+
+    fake_db = {
+        conviction_ledger.COLLECTION: FakeCollection(open_rows),
+        conviction_ledger.AUDIT_COLLECTION: FakeCollection(),
+        conviction_ledger.CLOSES_COLLECTION: FakeCollection(),
+    }
+
+    async def run():
+        with patch.object(conviction_ledger, "is_pg_configured", return_value=False), \
+             patch.object(conviction_ledger, "_fetch_closes", side_effect=fake_fetch):
+            return await conviction_ledger.grade_all(fake_db, as_of="2026-01-05")
+
+    summary = asyncio.run(run())
+    assert summary["closed"] == 2
+    assert fetched.count("SPY") == 1
+    assert set(fetched) == {"SPY", "AAPL", "NVDA"}

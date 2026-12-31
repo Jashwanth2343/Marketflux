@@ -474,7 +474,7 @@ export default function ThesisTradeLab() {
                                       variant="outline"
                                       size="sm"
                                       onClick={() => closeTrade(trade.id)}
-                                      className="rounded-full border-amber-400/20 bg-amber-400/10 text-amber-200 hover:bg-amber-400/20"
+                                      className="rounded-full border-slate-400/20 bg-slate-400/10 text-slate-400 hover:bg-slate-400/20"
                                     >
                                       Close trade
                                     </Button>

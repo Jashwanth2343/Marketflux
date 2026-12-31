@@ -45,7 +45,7 @@ export function DriftBadge({ personalityId, className = '', pollMs = 90_000, onC
   const high = flags.filter((f) => f.severity === 'high').length;
   const colorCls = high
     ? 'bg-red-500/10 text-red-500 border-red-500/40'
-    : 'bg-amber-500/10 text-amber-400 border-amber-500/40';
+    : 'bg-slate-400/10 text-slate-400 border-slate-400/40';
 
   return (
     <button

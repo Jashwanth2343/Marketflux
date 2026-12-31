@@ -8,8 +8,8 @@ module.exports = {
   theme: {
   	extend: {
   		fontFamily: {
-  			sans: ['"DM Sans"', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'system-ui', 'sans-serif'],
-  			serif: ['"DM Serif Display"', '"EB Garamond"', 'Georgia', 'serif'],
+  			sans: ['"Inter"', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'system-ui', 'sans-serif'],
+  			serif: ['"Inter"', 'system-ui', 'sans-serif'],
   			mono: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'Consolas', 'monospace'],
   			data: ['"JetBrains Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace']
   		},
@@ -58,7 +58,9 @@ module.exports = {
   				'3': 'hsl(var(--chart-3))',
   				'4': 'hsl(var(--chart-4))',
   				'5': 'hsl(var(--chart-5))'
-  			}
+  			},
+  			gain: 'hsl(var(--chart-1))',
+  			loss: 'hsl(var(--chart-3))'
   		},
   		keyframes: {
   			'accordion-down': {

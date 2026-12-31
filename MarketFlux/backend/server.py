@@ -1,5 +1,9 @@
-from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, BackgroundTasks, UploadFile, File
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI, APIRouter, HTTPException, Request, Response, BackgroundTasks, UploadFile, File, Header
 from dotenv import load_dotenv
+from slowapi.errors import RateLimitExceeded
+from slowapi import _rate_limit_exceeded_handler
 from starlette.middleware.cors import CORSMiddleware
 from motor.motor_asyncio import AsyncIOMotorClient
 import os
@@ -18,6 +22,16 @@ import httpx
 from fastapi.responses import StreamingResponse
 from database import initialize_indexes
 from cache import cache_get as redis_cache_get, cache_set as redis_cache_set
+from rate_limit import limiter
+from runtime_config import (
+    allowed_origins,
+    code_sandbox_enabled,
+    demo_mode,
+    is_development,
+    localhost_origin_regex,
+    require_db_name,
+    require_mongo_url,
+)
 
 from news_scraper import fetch_all_feeds, store_articles
 from market_data import (
@@ -38,13 +52,14 @@ load_dotenv(ROOT_DIR / '.env')
 
 import certifi
 
-# MongoDB
-mongo_url = os.environ['MONGO_URL']
+# MongoDB is still required. Supabase is the primary auth and Postgres store,
+# but copilot history, news, and several other collections have not moved yet.
+mongo_url = require_mongo_url()
 if "mongodb+srv" in mongo_url:
     client = AsyncIOMotorClient(mongo_url, tls=True, tlsCAFile=certifi.where(), serverSelectionTimeoutMS=5000)
 else:
     client = AsyncIOMotorClient(mongo_url, serverSelectionTimeoutMS=5000)
-db = client[os.environ['DB_NAME']]
+db = client[require_db_name()]
 
 # JWT — required unless Supabase Auth is configured as primary
 _raw_jwt_secret = os.environ.get('JWT_SECRET') or os.environ.get('JWT_SECRET_KEY')
@@ -61,7 +76,8 @@ if not _raw_jwt_secret or len(_raw_jwt_secret) < 32:
     if not _supabase_auth_enabled:
         raise RuntimeError(
             "SECURITY: JWT_SECRET env var is missing or too short (must be ≥32 chars). "
-            "Either set JWT_SECRET or configure SUPABASE_URL + SUPABASE_SERVICE_KEY."
+            "Either set JWT_SECRET or configure SUPABASE_URL plus SUPABASE_SERVICE_KEY "
+            "(or SUPABASE_ANON_KEY)."
         )
     import secrets as _secrets
     import logging as _logging
@@ -100,33 +116,44 @@ class LimitRequestSizeMiddleware(BaseHTTPMiddleware):
                 return Response("Request too large", status_code=413)
         return await call_next(request)
 
-app = FastAPI()
+try:
+    from fastapi.responses import ORJSONResponse
+    app = FastAPI(default_response_class=ORJSONResponse)
+except ImportError:  # orjson not installed — plain JSON still works
+    app = FastAPI()
+app.state.limiter = limiter
+app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(LimitRequestSizeMiddleware)
-# Treat an empty/whitespace ALLOWED_ORIGINS the same as unset — otherwise the
-# split produces [''] and CORS silently blocks the local frontend (a "Failed to
-# fetch" footgun). Always include the localhost dev origins as a baseline.
-_DEFAULT_ORIGINS = ["http://localhost:3000", "http://127.0.0.1:3000"]
-_origins_env = os.environ.get('ALLOWED_ORIGINS', '').strip()
-_allowed_origins = [o.strip() for o in _origins_env.split(',') if o.strip()] or _DEFAULT_ORIGINS
-for _o in _DEFAULT_ORIGINS:
-    if _o not in _allowed_origins:
-        _allowed_origins.append(_o)
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=_allowed_origins,
-    # Accept the dev frontend on ANY localhost/127.0.0.1 port so a port mismatch
-    # never silently breaks the app with a CORS "Failed to fetch".
-    allow_origin_regex=r"https?://(localhost|127\.0\.0\.1)(:\d+)?",
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Localhost is included only in an explicit development environment. Production
+# must set ALLOWED_ORIGINS to the real frontend origin.
+_cors_kwargs = {
+    "allow_origins": allowed_origins(),
+    "allow_credentials": True,
+    "allow_methods": ["*"],
+    "allow_headers": ["*"],
+}
+_origin_regex = localhost_origin_regex()
+if _origin_regex:
+    _cors_kwargs["allow_origin_regex"] = _origin_regex
+app.add_middleware(CORSMiddleware, **_cors_kwargs)
 
 @app.get("/")
 def read_root():
+    payload = {"status": "ok", "service": "marketflux-api"}
+    if is_development():
+        payload["message"] = "Backend is active. Open the frontend at http://localhost:3000."
+    return payload
+
+@app.get("/api/health")
+def health():
+    """Liveness check for Render. Does not depend on Mongo, Postgres, or Redis."""
     return {
-        "status": "MarketFlux API is running", 
-        "message": "Backend is active. Please use the frontend application at http://localhost:3000 to interact with MarketFlux."
+        "status": "ok",
+        "service": "marketflux-api",
+        "demo_mode": demo_mode(),
+        "paper_only": True,
+        "code_sandbox": code_sandbox_enabled(),
+        "environment": "development" if is_development() else "production",
     }
 
 api_router = APIRouter(prefix="/api")
@@ -297,6 +324,16 @@ async def check_and_increment_ai_usage(request: Request) -> bool:
     user = await get_current_user(request)
     if user:
         return True
+    try:
+        return await _check_and_increment_ai_usage_anon(request)
+    except Exception as exc:
+        # Rate limiting is a cost guardrail, not a security boundary — when the
+        # legacy Mongo store is unreachable, fail open instead of 500ing chat.
+        logger.warning(f"AI usage rate-limit check skipped, Mongo unreachable: {exc}")
+        return True
+
+
+async def _check_and_increment_ai_usage_anon(request: Request) -> bool:
     client_ip = request.client.host if request.client else "unknown"
     now_utc = datetime.now(timezone.utc)
     current_minute = now_utc.strftime("%Y%m%d%H%M")
@@ -388,51 +425,6 @@ async def login(data: UserLogin, response: Response, request: Request):
     response.set_cookie("session_token", token, httponly=True, secure=True, samesite="none", path="/", max_age=7*24*3600)
     return {"token": token, "user": {"user_id": user["user_id"], "email": user["email"], "name": user["name"], "picture": user.get("picture", "")}}
 
-@api_router.post("/auth/google-session")
-async def google_session(request: Request, response: Response):
-    body = await request.json()
-    session_id = body.get("session_id")
-    if not session_id:
-        raise HTTPException(400, "session_id required")
-
-    # REMINDER: DO NOT HARDCODE THE URL, OR ADD ANY FALLBACKS OR REDIRECT URLS, THIS BREAKS THE AUTH
-    async with httpx.AsyncClient() as http_client:
-        resp = await http_client.get(
-            "https://demobackend.emergentagent.com/auth/v1/env/oauth/session-data",
-            headers={"X-Session-ID": session_id}
-        )
-        if resp.status_code != 200:
-            raise HTTPException(401, "Invalid session")
-        google_data = resp.json()
-
-    email = google_data["email"]
-    user = await db.users.find_one({"email": email}, {"_id": 0})
-
-    if not user:
-        user_id = f"user_{uuid.uuid4().hex}"  # Full 128-bit UUID
-        user = {
-            "user_id": user_id,
-            "email": email,
-            "name": google_data.get("name", ""),
-            "picture": google_data.get("picture", ""),
-            "auth_type": "google",
-            "created_at": datetime.now(timezone.utc).isoformat(),
-        }
-        await db.users.insert_one(user)
-    else:
-        user_id = user["user_id"]
-
-    session_token = google_data.get("session_token", str(uuid.uuid4()))
-    await db.user_sessions.insert_one({
-        "user_id": user_id,
-        "session_token": session_token,
-        "expires_at": (datetime.now(timezone.utc) + timedelta(days=7)).isoformat(),
-        "created_at": datetime.now(timezone.utc).isoformat(),
-    })
-
-    response.set_cookie("session_token", session_token, httponly=True, secure=True, samesite="none", path="/", max_age=7*24*3600)
-    return {"user": {"user_id": user_id, "email": email, "name": user.get("name", ""), "picture": user.get("picture", "")}, "token": session_token}
-
 @api_router.get("/auth/me")
 async def get_me(request: Request):
     user = await get_current_user(request)
@@ -464,6 +456,7 @@ def is_market_open() -> bool:
 @api_router.get("/market/overview")
 async def market_overview(response: Response):
     cache_key = "market_overview"
+    stale_key = "market_overview:stale"
     cached = redis_cache_get(cache_key)
     if cached:
         response.headers["X-Cache"] = "HIT"
@@ -473,14 +466,26 @@ async def market_overview(response: Response):
             cached["as_of"] = datetime.now(timezone.utc).isoformat()
         return cached
     try:
-        data = await get_market_overview()
+        # Hard timeout: yfinance can hang for 20s+ on a dead network. Never
+        # block the request on a cold fetch; serve stale data instead.
+        data = await asyncio.wait_for(get_market_overview(), timeout=12.0)
         result = {"indices": data, "is_market_open": is_market_open(), "as_of": datetime.now(timezone.utc).isoformat()}
         redis_cache_set(cache_key, result, ttl=30)
+        redis_cache_set(stale_key, result, ttl=3600)  # 1h stale fallback
         response.headers["X-Cache"] = "MISS"
         return result
+    except asyncio.TimeoutError:
+        logger.warning("market/overview fetch timed out after 12s — serving stale/fallback")
     except Exception as e:
         logger.error(f"Market overview error: {e}")
-        return {"indices": {}, "is_market_open": is_market_open(), "as_of": datetime.now(timezone.utc).isoformat()}
+    stale = redis_cache_get(stale_key)
+    if stale:
+        response.headers["X-Cache"] = "STALE"
+        stale["is_market_open"] = is_market_open()
+        if "as_of" not in stale:
+            stale["as_of"] = datetime.now(timezone.utc).isoformat()
+        return stale
+    return {"indices": {}, "is_market_open": is_market_open(), "as_of": datetime.now(timezone.utc).isoformat(), "stale": True}
 
 @api_router.get("/market/movers")
 async def market_movers():
@@ -676,6 +681,72 @@ async def ticker_news(ticker: str, response: Response):
     redis_cache_set(cache_key, result, ttl=300)
     response.headers["X-Cache"] = "MISS"
     return result
+
+@api_router.get("/intelligence/explain/{ticker}")
+async def explain_ticker_move(ticker: str, response: Response):
+    """'Why is this moving?' — live quote + recent headlines distilled into a
+    grounded two-sentence explanation, with the sources returned alongside so
+    the answer is never a black box. Cached 10 minutes per ticker."""
+    ticker = validate_ticker(ticker)
+    cache_key = f"explain:{ticker}"
+    cached = redis_cache_get(cache_key)
+    if cached:
+        response.headers["X-Cache"] = "HIT"
+        return cached
+
+    from ai_service import _fetch_yf_info_sync, get_gemini_model, GEMINI_FLASH
+
+    info = await asyncio.to_thread(_fetch_yf_info_sync, ticker)
+    price = info.get("currentPrice") or info.get("regularMarketPrice")
+    prev = info.get("previousClose")
+    change_pct = round(((price - prev) / prev) * 100, 2) if price and prev else None
+
+    try:
+        articles = (await get_ticker_news(ticker)) or []
+    except Exception:
+        articles = []
+    headlines = [
+        {"title": a.get("title", ""),
+         "source": a.get("source") or a.get("publisher") or "",
+         "url": a.get("url") or a.get("link") or ""}
+        for a in articles[:6] if a.get("title")
+    ]
+
+    direction = "flat" if not change_pct else ("up" if change_pct > 0 else "down")
+    news_block = "\n".join(f"- {h['title']} ({h['source']})" for h in headlines) \
+        or "(no recent headlines found)"
+    prompt = (
+        f"{ticker} is {direction} {abs(change_pct or 0):.2f}% today "
+        f"(price {price}, previous close {prev}).\n"
+        f"Recent headlines:\n{news_block}\n\n"
+        "In at most two sentences, explain the most likely driver of today's move, "
+        "grounded ONLY in the headlines and data above. If the headlines don't "
+        "explain it, say the move looks like broad market/sector action rather than "
+        "company news. No investment advice, no hedging boilerplate."
+    )
+
+    explanation = ""
+    try:
+        model = get_gemini_model(GEMINI_FLASH)
+        resp = await asyncio.to_thread(model.generate_content, prompt)
+        explanation = (getattr(resp, "text", "") or "").strip()
+    except Exception as exc:
+        logger.warning(f"explain/{ticker} LLM call failed: {exc}")
+    if not explanation:
+        explanation = "No AI read available right now — the latest headlines are below."
+
+    result = {
+        "ticker": ticker,
+        "price": price,
+        "change_percent": change_pct,
+        "explanation": explanation,
+        "sources": headlines[:3],
+        "as_of": datetime.now(timezone.utc).isoformat(),
+    }
+    redis_cache_set(cache_key, result, ttl=600)
+    response.headers["X-Cache"] = "MISS"
+    return result
+
 
 @api_router.post("/news/refresh")
 async def refresh_news(request: Request, background_tasks: BackgroundTasks):
@@ -1656,12 +1727,10 @@ async def pilot_nightly_reflection_loop():
         await asyncio.sleep(1800)
 
 
-@app.on_event("startup")
 async def startup():
     # JWT_SECRET is already validated at module load time (C1).
-    # Additional production environment checks:
-    if os.environ.get('NODE_ENV') == 'production' and "localhost" in os.environ.get('MONGO_URL', ''):
-        logger.warning("WARNING: App is running in production with a localhost MongoDB URL!")
+    if not is_development() and "localhost" in os.environ.get('MONGO_URL', ''):
+        logger.warning("MONGO_URL points at localhost while the process is not in development.")
 
     await initialize_indexes(db)
 
@@ -1693,32 +1762,42 @@ async def startup():
         if is_pg_configured():
             pool = await get_pg_pool()
             logger.info("Shared vNext Postgres pool initialized")
-            if os.getenv("MARKETFLUX_AUTO_APPLY_SCHEMA") == "true" and os.getenv("NODE_ENV") != "production":
+            if os.getenv("MARKETFLUX_AUTO_APPLY_SCHEMA") == "true" and is_development():
                 async with pool.acquire() as conn:
                     exists = await conn.fetchval(
                         "SELECT EXISTS(SELECT 1 FROM information_schema.tables WHERE table_name='theses')"
                     )
                     if not exists:
-                        schema_path = Path(__file__).parent / "sql" / "vnext_pgvector_schema.sql"
+                        schema_path = Path(__file__).resolve().parents[1] / "supabase" / "migrations" / "20260515000001_vnext_core.sql"
                         if schema_path.exists():
                             await conn.execute(schema_path.read_text())
-                            logger.info("Dev auto-applied vnext_pgvector_schema.sql")
+                            logger.info("Dev auto-applied supabase/migrations/20260515000001_vnext_core.sql")
         else:
             logger.info("Shared vNext Postgres pool skipped: SUPABASE_DB_URL/MARKETFLUX_VNEXT_DATABASE_URL/FUNDOS_DATABASE_URL not configured")
     except Exception as exc:
         logger.warning(f"Postgres pool initialization failed: {exc}")
 
+    try:
+        # Copilot trust path (pending trades / messages / trade log) lives in
+        # Postgres now; idempotent schema apply at every boot.
+        import copilot_store
+        await copilot_store.ensure_schema()
+    except Exception as exc:
+        logger.warning(f"copilot_store schema apply failed: {exc}")
+
     asyncio.create_task(periodic_news_fetch())
     asyncio.create_task(pilot_expire_sweep())
     asyncio.create_task(pilot_nightly_reflection_loop())
-    try:
-        import copilot_standing
-        asyncio.create_task(copilot_standing.scheduler_loop(db))
-    except Exception as exc:
-        logger.warning(f"copilot standing-agent scheduler not started: {exc}")
+    if demo_mode():
+        logger.info("DEMO_MODE: standing-agent scheduler is disabled")
+    else:
+        try:
+            import copilot_standing
+            asyncio.create_task(copilot_standing.scheduler_loop(db))
+        except Exception as exc:
+            logger.warning(f"copilot standing-agent scheduler not started: {exc}")
     logger.info("MarketFlux backend started")
 
-@app.on_event("shutdown")
 async def shutdown():
     try:
         from vnext.fundos_pg_client import close_pg_pool
@@ -1728,36 +1807,95 @@ async def shutdown():
         logger.warning(f"Failed to close shared vNext Postgres pool cleanly: {exc}")
     client.close()
 
+@asynccontextmanager
+async def _app_lifespan(_app: FastAPI):
+    await startup()
+    try:
+        yield
+    finally:
+        await shutdown()
+
+app.router.lifespan_context = _app_lifespan
+
 @app.get("/api/health/db")
 async def health_db():
+    """DB connectivity probe. Pings run concurrently with short timeouts so a
+    dead backend never stalls the endpoint (previously ~5.5s sequential)."""
     result = {"postgres": {"connected": False}, "mongo": {"connected": False}, "redis": {"connected": False}}
-    try:
-        result["mongo"]["connected"] = await db.command("ping") is not None
-    except Exception:
-        pass
-    try:
-        from vnext.fundos_pg_client import get_pg_pool, is_pg_configured
-        if is_pg_configured():
-            pool = await get_pg_pool()
+
+    async def _ping_mongo():
+        try:
+            ok = await asyncio.wait_for(db.command("ping"), timeout=2.0)
+            result["mongo"]["connected"] = ok is not None
+        except Exception:
+            pass
+
+    async def _ping_postgres():
+        try:
+            from vnext.fundos_pg_client import get_pg_pool, is_pg_configured
+            if not is_pg_configured():
+                return
+            pool = await asyncio.wait_for(get_pg_pool(), timeout=2.0)
             async with pool.acquire() as conn:
                 result["postgres"]["connected"] = True
-                tables = await conn.fetch(
+                tables = await asyncio.wait_for(conn.fetch(
                     "SELECT table_name FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('theses','strategy_proposals','paper_trades')"
-                )
+                ), timeout=2.0)
                 result["postgres"]["tables_ok"] = len(tables) == 3
-                vec = await conn.fetchval("SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname='vector')")
+                vec = await asyncio.wait_for(conn.fetchval(
+                    "SELECT EXISTS(SELECT 1 FROM pg_extension WHERE extname='vector')"), timeout=2.0)
                 result["postgres"]["vector_ext"] = bool(vec)
-    except Exception:
-        pass
-    try:
-        from cache import _get_redis
-        client = _get_redis()
-        if client is not None:
-            client.ping()
-            result["redis"]["connected"] = True
-    except Exception:
-        pass
+        except Exception:
+            pass
+
+    async def _ping_redis():
+        try:
+            from cache import _get_redis
+            client = await asyncio.to_thread(_get_redis)
+            if client is not None:
+                await asyncio.to_thread(client.ping)
+                result["redis"]["connected"] = True
+        except Exception:
+            pass
+
+    await asyncio.gather(_ping_mongo(), _ping_postgres(), _ping_redis())
     return result
+
+
+class TradingHaltRequest(BaseModel):
+    halted: bool = Field(description="True to halt all trading, False to release the halt.")
+
+
+@api_router.post("/admin/trading-halt")
+async def admin_trading_halt(payload: TradingHaltRequest, x_admin_token: Optional[str] = Header(default=None)):
+    """Global trading kill switch (runtime toggle).
+
+    Gated by the X-Admin-Token shared secret, following the LEDGER_GRADE_TOKEN
+    pattern. Fail-closed: the endpoint is disabled (503) unless ADMIN_TOKEN is
+    set, and the header must match when it is. There is no unauthenticated
+    dev-mode carve-out — set a dummy ADMIN_TOKEN in your local .env instead.
+    TRADING_HALTED=1 env var also halts trading independently of this toggle.
+    """
+    from trading_halt import halt_status, set_trading_halted
+    expected = os.environ.get("ADMIN_TOKEN", "")
+    if not expected:
+        raise HTTPException(503, "ADMIN_TOKEN is not configured.")
+    if x_admin_token != expected:
+        raise HTTPException(401, "bad admin token")
+    halted = set_trading_halted(payload.halted)
+    return {"ok": True, **halt_status(), "requested": payload.halted, "effective_halted": halted}
+
+
+@api_router.get("/admin/trading-halt")
+async def admin_trading_halt_status(x_admin_token: Optional[str] = Header(default=None)):
+    """Read the current kill-switch state (same auth as the toggle)."""
+    from trading_halt import halt_status
+    expected = os.environ.get("ADMIN_TOKEN", "")
+    if not expected:
+        raise HTTPException(503, "ADMIN_TOKEN is not configured.")
+    if x_admin_token != expected:
+        raise HTTPException(401, "bad admin token")
+    return halt_status()
 
 app.include_router(api_router)
 
@@ -1770,6 +1908,7 @@ from backtest.router import build_backtest_router
 from copilot_router import build_copilot_router
 from ledger_router import build_ledger_router
 from filings_router import build_filings_router
+from mcp_server import build_mcp_router
 
 app.include_router(build_vnext_router(db, get_current_user))
 app.include_router(build_adapter_router(db, get_current_user))
@@ -1780,3 +1919,4 @@ app.include_router(build_backtest_router(get_current_user))
 app.include_router(build_copilot_router(db, get_current_user))
 app.include_router(build_ledger_router(db, get_current_user))
 app.include_router(build_filings_router())
+app.include_router(build_mcp_router(db, get_current_user))
