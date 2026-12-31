@@ -29,21 +29,36 @@ function renderMarkdown(text) {
 }
 
 function PortfolioImagePreview({ file }) {
-  const imgRef = useRef(null);
+  const [preview, setPreview] = useState(null);
 
   useEffect(() => {
-    const img = imgRef.current;
-    if (!img || !file || !file.type.startsWith('image/')) return;
-    const url = URL.createObjectURL(file);
-    img.src = url;
+    let cancelled = false;
+    setPreview(null);
+    if (!file || !file.type.startsWith('image/')) return undefined;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (cancelled || typeof reader.result !== 'string') return;
+      const template = document.createElement('template');
+      const dataUrl = DOMPurify.sanitize(reader.result, { ALLOWED_TAGS: [], ALLOWED_ATTR: [] });
+      template.innerHTML = DOMPurify.sanitize('<img src="' + dataUrl.replace(/"/g, '&quot;') + '">', {
+        ALLOWED_TAGS: ['img'],
+        ALLOWED_ATTR: ['src'],
+      });
+      const image = template.content.querySelector('img');
+      setPreview(image ? image.getAttribute('src') : null);
+    };
+    reader.readAsDataURL(file);
+
     return () => {
-      URL.revokeObjectURL(url);
+      cancelled = true;
+      if (reader.readyState === FileReader.LOADING) reader.abort();
     };
   }, [file]);
 
   return (
     <div className="mt-2 border border-border p-1 inline-block">
-      <img ref={imgRef} alt="Portfolio" className="max-h-32 object-contain" />
+      {preview && <img src={preview} alt="Portfolio" className="max-h-32 object-contain" />}
     </div>
   );
 }

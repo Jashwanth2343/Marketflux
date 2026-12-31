@@ -699,11 +699,11 @@ def _thinking_event(step: str, message: str) -> str:
 
 
 _INJECT_TAGS = re.compile(r'\[SYSTEM\]|\[ASSISTANT\]|\[USER\]', re.IGNORECASE)
-_INJECT_DASH_SUFFIX = re.compile(
-    r'\s*(?:TOOL RESULTS|SYSTEM|END TOOL|LIVE CONTEXT|INSTRUCTION)[^\n]*',
+_INJECT_DASH_KEYWORD = re.compile(
+    r'TOOL RESULTS|SYSTEM|END TOOL|LIVE CONTEXT|INSTRUCTION',
     re.IGNORECASE,
 )
-_INJECT_EQUALS_CONTENT = re.compile(r'[A-Z\s]*', re.IGNORECASE)
+_INJECT_EQUALS_CHAR = re.compile(r'[A-Z\s]', re.IGNORECASE)
 
 
 def _strip_prompt_injection_markers(message: str) -> str:
@@ -725,11 +725,16 @@ def _strip_prompt_injection_markers(message: str) -> str:
                 run_end += 1
             if run_end - i >= 3:
                 if ch == "-":
-                    suffix = _INJECT_DASH_SUFFIX.match(message, run_end)
-                    if suffix:
-                        end = suffix.end()
+                    keyword_start = run_end
+                    while keyword_start < n and message[keyword_start].isspace():
+                        keyword_start += 1
+                    if _INJECT_DASH_KEYWORD.match(message, keyword_start):
+                        newline = message.find("\n", keyword_start)
+                        end = n if newline == -1 else newline
                 else:
-                    content_end = _INJECT_EQUALS_CONTENT.match(message, run_end).end()
+                    content_end = run_end
+                    while content_end < n and _INJECT_EQUALS_CHAR.match(message, content_end):
+                        content_end += 1
                     close_end = content_end
                     while close_end < n and message[close_end] == "=":
                         close_end += 1
