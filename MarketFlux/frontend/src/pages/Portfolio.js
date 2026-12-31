@@ -28,6 +28,26 @@ function renderMarkdown(text) {
     .replace(/\n/g, '<br/>');
 }
 
+function PortfolioImagePreview({ file }) {
+  const imgRef = useRef(null);
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (!img || !file || !file.type.startsWith('image/')) return;
+    const url = URL.createObjectURL(file);
+    img.src = url;
+    return () => {
+      URL.revokeObjectURL(url);
+    };
+  }, [file]);
+
+  return (
+    <div className="mt-2 border border-border p-1 inline-block">
+      <img ref={imgRef} alt="Portfolio" className="max-h-32 object-contain" />
+    </div>
+  );
+}
+
 const DONUT_COLORS = ['#F4F5F7', '#1ED49F', '#6E7BF2', '#EF5350', '#94A3B8', '#38BDF8', '#475569', '#64748B', '#CBD5E1', '#334155'];
 
 export default function Portfolio({ embedded = false }) {
@@ -420,11 +440,7 @@ export default function Portfolio({ embedded = false }) {
                 </div>
               )}
 
-              {imagePreview && (
-                <div className="mt-2 border border-border p-1 inline-block">
-                  <img src={imagePreview} alt="Portfolio" className="max-h-32 object-contain" />
-                </div>
-              )}
+              {imagePreview && uploadImage && <PortfolioImagePreview file={uploadImage} />}
 
               {/* Parsed Results */}
               {parsedHoldings.length > 0 && (

@@ -241,7 +241,7 @@ export default function StockDetail() {
     script.src = 'https://s3.tradingview.com/external-embedding/embed-widget-advanced-chart.js';
     script.type = 'text/javascript';
     script.async = true;
-    script.innerHTML = JSON.stringify({
+    script.textContent = JSON.stringify({
       "autosize": true,
       "symbol": ticker.toUpperCase(),
       "interval": "D",

@@ -698,6 +698,56 @@ def _thinking_event(step: str, message: str) -> str:
     return _sse_event("thinking", {"step": step, "message": message})
 
 
+_INJECT_TAGS = re.compile(r'\[SYSTEM\]|\[ASSISTANT\]|\[USER\]', re.IGNORECASE)
+_INJECT_DASH_SUFFIX = re.compile(
+    r'\s*(?:TOOL RESULTS|SYSTEM|END TOOL|LIVE CONTEXT|INSTRUCTION)[^\n]*',
+    re.IGNORECASE,
+)
+_INJECT_EQUALS_CONTENT = re.compile(r'[A-Z\s]*', re.IGNORECASE)
+
+
+def _strip_prompt_injection_markers(message: str) -> str:
+    """Remove prompt-boundary markers while scanning each character a bounded number of times."""
+    out = []
+    n = len(message)
+    i = 0
+    copied = 0
+    while i < n:
+        ch = message[i]
+        end = None
+        if ch == "[":
+            tag = _INJECT_TAGS.match(message, i)
+            if tag:
+                end = tag.end()
+        elif ch in "-=":
+            run_end = i + 1
+            while run_end < n and message[run_end] == ch:
+                run_end += 1
+            if run_end - i >= 3:
+                if ch == "-":
+                    suffix = _INJECT_DASH_SUFFIX.match(message, run_end)
+                    if suffix:
+                        end = suffix.end()
+                else:
+                    content_end = _INJECT_EQUALS_CONTENT.match(message, run_end).end()
+                    close_end = content_end
+                    while close_end < n and message[close_end] == "=":
+                        close_end += 1
+                    if content_end > run_end and close_end - content_end >= 3:
+                        end = close_end
+            if end is None:
+                i = run_end
+                continue
+        if end is not None:
+            out.append(message[copied:i])
+            copied = end
+            i = end
+        else:
+            i += 1
+    out.append(message[copied:])
+    return "".join(out)
+
+
 def _token_event(content: str) -> str:
     return _sse_event("token", {"content": content})
 
@@ -732,12 +782,7 @@ async def run_agent_pipeline(
     """
     # H2: Sanitize user message to prevent prompt injection.
     # Strip patterns that could break the LLM trust boundary or hijack instructions.
-    _INJECT_PATTERNS = re.compile(
-        r'(---+\s*(?:TOOL RESULTS|SYSTEM|END TOOL|LIVE CONTEXT|INSTRUCTION)[^\n]*|'
-        r'\[SYSTEM\]|\[ASSISTANT\]|\[USER\]|===+\s*[A-Z\s]+===+)',
-        re.IGNORECASE
-    )
-    message = _INJECT_PATTERNS.sub('', message).strip()
+    message = _strip_prompt_injection_markers(message).strip()
     # Enforce a hard length cap after sanitization
     message = message[:2000]
     full_response = ""
