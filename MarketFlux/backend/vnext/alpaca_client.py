@@ -13,12 +13,45 @@ from __future__ import annotations
 
 import logging
 import os
-from typing import Any, Dict, List, Optional
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
 
 logger = logging.getLogger(__name__)
 
+_client_lock = threading.Lock()
+_cache_lock = threading.Lock()
+
 _trading_client = None
 _broker_client = None
+_data_client = None
+
+# Fast in-process TTL caches (monotonic timestamp -> value)
+_price_cache: Dict[str, Tuple[float, float]] = {}
+_account_cache: Optional[Tuple[float, Dict[str, Any]]] = None
+_positions_cache: Optional[Tuple[float, List[Dict[str, Any]]]] = None
+
+PRICE_CACHE_TTL = float(os.getenv("ALPACA_PRICE_CACHE_TTL", "5.0"))
+ACCOUNT_CACHE_TTL = float(os.getenv("ALPACA_ACCOUNT_CACHE_TTL", "2.0"))
+POSITIONS_CACHE_TTL = float(os.getenv("ALPACA_POSITIONS_CACHE_TTL", "2.0"))
+
+
+def invalidate_account_cache() -> None:
+    """Drop cached account and positions immediately after any order/close/cancel."""
+    global _account_cache, _positions_cache
+    with _cache_lock:
+        _account_cache = None
+        _positions_cache = None
+
+
+def clear_all_caches() -> None:
+    """Clear price, account, and positions caches (useful in tests)."""
+    global _account_cache, _positions_cache
+    with _cache_lock:
+        _price_cache.clear()
+        _account_cache = None
+        _positions_cache = None
 
 
 def _first_set(*values):
@@ -42,20 +75,24 @@ def _get_trading_client():
     if _trading_client is not None:
         return _trading_client
 
-    api_key = os.getenv("APCA_API_KEY_ID") or os.getenv("ALPACA_BROKER_API_KEY")
-    secret_key = os.getenv("APCA_API_SECRET_KEY") or os.getenv("ALPACA_BROKER_API_SECRET")
+    with _client_lock:
+        if _trading_client is not None:
+            return _trading_client
 
-    if not api_key or not secret_key:
-        return None
+        api_key = os.getenv("APCA_API_KEY_ID") or os.getenv("ALPACA_BROKER_API_KEY")
+        secret_key = os.getenv("APCA_API_SECRET_KEY") or os.getenv("ALPACA_BROKER_API_SECRET")
 
-    try:
-        from alpaca.trading.client import TradingClient
-    except ImportError as exc:
-        logger.error(f"alpaca-py trading module is not installed: {exc}. Run: pip install alpaca-py")
-        return None
+        if not api_key or not secret_key:
+            return None
 
-    _trading_client = TradingClient(api_key=api_key, secret_key=secret_key, paper=True)
-    return _trading_client
+        try:
+            from alpaca.trading.client import TradingClient
+        except ImportError as exc:
+            logger.error(f"alpaca-py trading module is not installed: {exc}. Run: pip install alpaca-py")
+            return None
+
+        _trading_client = TradingClient(api_key=api_key, secret_key=secret_key, paper=True)
+        return _trading_client
 
 
 def _get_broker_client():
@@ -63,20 +100,48 @@ def _get_broker_client():
     if _broker_client is not None:
         return _broker_client
 
-    api_key = os.getenv("ALPACA_BROKER_API_KEY")
-    secret_key = os.getenv("ALPACA_BROKER_API_SECRET")
+    with _client_lock:
+        if _broker_client is not None:
+            return _broker_client
 
-    if not api_key or not secret_key:
-        return None
+        api_key = os.getenv("ALPACA_BROKER_API_KEY")
+        secret_key = os.getenv("ALPACA_BROKER_API_SECRET")
 
-    try:
-        from alpaca.broker.client import BrokerClient
-    except ImportError as exc:
-        logger.error(f"alpaca-py broker module is not installed: {exc}. Run: pip install alpaca-py")
-        return None
+        if not api_key or not secret_key:
+            return None
 
-    _broker_client = BrokerClient(api_key=api_key, secret_key=secret_key, sandbox=True)
-    return _broker_client
+        try:
+            from alpaca.broker.client import BrokerClient
+        except ImportError as exc:
+            logger.error(f"alpaca-py broker module is not installed: {exc}. Run: pip install alpaca-py")
+            return None
+
+        _broker_client = BrokerClient(api_key=api_key, secret_key=secret_key, sandbox=True)
+        return _broker_client
+
+
+def _get_data_client():
+    global _data_client
+    if _data_client is not None:
+        return _data_client
+
+    with _client_lock:
+        if _data_client is not None:
+            return _data_client
+
+        api_key = os.getenv("APCA_API_KEY_ID")
+        secret_key = os.getenv("APCA_API_SECRET_KEY")
+        if not api_key or not secret_key:
+            return None
+
+        try:
+            from alpaca.data.historical import StockHistoricalDataClient
+        except ImportError as exc:
+            logger.debug(f"alpaca-py data client unavailable: {exc}")
+            return None
+
+        _data_client = StockHistoricalDataClient(api_key=api_key, secret_key=secret_key)
+        return _data_client
 
 
 def is_alpaca_configured() -> bool:
@@ -113,6 +178,86 @@ def get_account() -> Optional[Dict[str, Any]]:
     except Exception as exc:
         logger.error(f"Alpaca get_account failed: {exc}")
         return None
+
+
+def get_account_cached(ttl: float = ACCOUNT_CACHE_TTL) -> Optional[Dict[str, Any]]:
+    """Return cached account snapshot if fresh; otherwise fetch and cache."""
+    now = time.monotonic()
+    with _cache_lock:
+        if _account_cache is not None and (now - _account_cache[0]) < ttl:
+            return dict(_account_cache[1])
+    acct = get_account()
+    if acct is not None:
+        with _cache_lock:
+            globals()["_account_cache"] = (time.monotonic(), dict(acct))
+    return acct
+
+
+def get_positions_cached(ttl: float = POSITIONS_CACHE_TTL) -> List[Dict[str, Any]]:
+    """Return cached open positions if fresh; otherwise fetch and cache."""
+    now = time.monotonic()
+    with _cache_lock:
+        if _positions_cache is not None and (now - _positions_cache[0]) < ttl:
+            return [dict(p) for p in _positions_cache[1]]
+    positions = get_positions()
+    with _cache_lock:
+        globals()["_positions_cache"] = (time.monotonic(), [dict(p) for p in positions])
+    return positions
+
+
+def get_latest_price(symbol: str, ttl: float = PRICE_CACHE_TTL, use_yfinance_fallback: bool = True) -> float:
+    """Fast quote lookup for pre-trade sizing & compliance checks.
+
+    Order of speed:
+      1. In-process TTL cache (microseconds)
+      2. Warm cached position price (microseconds)
+      3. Alpaca Market Data latest trade/quote (single HTTP keep-alive call)
+      4. yfinance fast_info (last-resort fallback when Alpaca data unavailable)
+    """
+    sym = (symbol or "").strip().upper()
+    if not sym:
+        return 0.0
+
+    now = time.monotonic()
+    with _cache_lock:
+        hit = _price_cache.get(sym)
+        if hit is not None and (now - hit[0]) < ttl:
+            return hit[1]
+        if _positions_cache is not None and (now - _positions_cache[0]) < POSITIONS_CACHE_TTL:
+            for pos in _positions_cache[1]:
+                if pos.get("symbol", "").upper() == sym:
+                    try:
+                        price = float(pos["current_price"])
+                        if price > 0:
+                            _price_cache[sym] = (now, price)
+                            return price
+                    except (KeyError, TypeError, ValueError):
+                        pass
+
+    price = 0.0
+    data_client = _get_data_client()
+    if data_client is not None:
+        try:
+            from alpaca.data.requests import StockLatestTradeRequest
+            res = data_client.get_stock_latest_trade(StockLatestTradeRequest(symbol_or_symbols=sym))
+            trade = res.get(sym) if isinstance(res, dict) else res
+            if trade is not None and getattr(trade, "price", None):
+                price = float(trade.price)
+        except Exception as exc:
+            logger.debug(f"Alpaca latest trade failed for {sym}: {exc}")
+
+    if price <= 0 and use_yfinance_fallback:
+        try:
+            import yfinance as yf
+            info = yf.Ticker(sym).fast_info
+            price = float(getattr(info, "last_price", 0) or 0)
+        except Exception:
+            price = 0.0
+
+    if price > 0:
+        with _cache_lock:
+            _price_cache[sym] = (time.monotonic(), price)
+    return price
 
 
 # ---------------------------------------------------------------------------
@@ -163,6 +308,7 @@ def submit_market_order(
 
     try:
         order = client.submit_order(order_data=order_data)
+        invalidate_account_cache()
         return _serialize_order(order)
     except Exception as exc:
         logger.error(f"Alpaca submit_market_order failed: {exc}")
@@ -193,6 +339,7 @@ def submit_limit_order(
 
     try:
         order = client.submit_order(order_data=order_data)
+        invalidate_account_cache()
         return _serialize_order(order)
     except Exception as exc:
         logger.error(f"Alpaca submit_limit_order failed: {exc}")
@@ -244,6 +391,7 @@ def cancel_order(order_id: str) -> bool:
         return False
     try:
         client.cancel_order_by_id(order_id)
+        invalidate_account_cache()
         return True
     except Exception as exc:
         logger.error(f"Alpaca cancel_order failed: {exc}")
@@ -256,6 +404,7 @@ def cancel_all_orders() -> List[Dict[str, Any]]:
         return []
     try:
         responses = client.cancel_orders()
+        invalidate_account_cache()
         return [{"id": str(r.id), "status": str(r.status)} for r in (responses or [])]
     except Exception as exc:
         logger.error(f"Alpaca cancel_all_orders failed: {exc}")
@@ -291,6 +440,7 @@ def close_position(symbol: str, qty: Optional[float] = None) -> Optional[Dict[st
             )
         else:
             order = client.close_position(symbol_or_asset_id=symbol.upper())
+        invalidate_account_cache()
         return _serialize_order(order)
     except Exception as exc:
         logger.error(f"Alpaca close_position failed for {symbol}: {exc}")
@@ -303,6 +453,7 @@ def close_all_positions() -> List[Dict[str, Any]]:
         return []
     try:
         orders = client.close_all_positions(cancel_orders=True)
+        invalidate_account_cache()
         return [_serialize_order(o) for o in (orders or [])]
     except Exception as exc:
         logger.error(f"Alpaca close_all_positions failed: {exc}")
@@ -440,7 +591,6 @@ def broker_create_trading_account(
         Agreement,
     )
     from alpaca.broker.enums import TaxIdType, FundingSource, AgreementType
-    from datetime import datetime
 
     contact_data = Contact(
         email_address=email,
@@ -471,7 +621,7 @@ def broker_create_trading_account(
         immediate_family_exposed=False,
     )
 
-    now_str = datetime.utcnow().strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     agreement_data = [
         Agreement(agreement=AgreementType.MARGIN, signed_at=now_str, ip_address="127.0.0.1"),
         Agreement(agreement=AgreementType.ACCOUNT, signed_at=now_str, ip_address="127.0.0.1"),
@@ -615,6 +765,45 @@ def broker_cancel_order(account_id: str, order_id: str) -> bool:
     except Exception as exc:
         logger.error(f"Broker cancel_order failed: {exc}")
         return False
+
+
+def broker_get_order(account_id: str, order_id: str) -> Optional[Dict[str, Any]]:
+    """Fetch a single order strictly scoped to `account_id` (broker mode)."""
+    client = _get_broker_client()
+    if not client:
+        return None
+    try:
+        order = client.get_order_for_account_by_id(account_id=account_id, order_id=order_id)
+        return _serialize_order(order)
+    except Exception as exc:
+        logger.error(f"Broker get_order failed for {account_id}/{order_id}: {exc}")
+        return None
+
+
+def broker_cancel_all_orders(account_id: str) -> List[Dict[str, Any]]:
+    """Cancel all open orders strictly scoped to `account_id` (broker mode)."""
+    client = _get_broker_client()
+    if not client:
+        return []
+    try:
+        responses = client.cancel_orders_for_account(account_id=account_id)
+        return [{"id": str(r.id), "status": str(r.status)} for r in (responses or [])]
+    except Exception as exc:
+        logger.error(f"Broker cancel_all_orders failed for {account_id}: {exc}")
+        return []
+
+
+def broker_close_all_positions(account_id: str) -> List[Dict[str, Any]]:
+    """Liquidate all positions strictly scoped to `account_id` (broker mode)."""
+    client = _get_broker_client()
+    if not client:
+        return []
+    try:
+        orders = client.close_all_positions_for_account(account_id=account_id, cancel_orders=True)
+        return [_serialize_order(o) for o in (orders or [])]
+    except Exception as exc:
+        logger.error(f"Broker close_all_positions failed for {account_id}: {exc}")
+        return []
 
 
 def broker_close_position(account_id: str, symbol: str, qty: Optional[float] = None) -> Optional[Dict[str, Any]]:

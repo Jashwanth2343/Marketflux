@@ -28,10 +28,13 @@ from .alpaca_client import (
     submit_limit_order,
     submit_market_order,
     # Broker mode functions
+    broker_cancel_all_orders,
     broker_cancel_order,
+    broker_close_all_positions,
     broker_close_position,
     broker_create_trading_account,
     broker_get_account,
+    broker_get_order,
     broker_get_portfolio_history,
     broker_get_positions,
     broker_list_orders,
@@ -76,38 +79,42 @@ def build_alpaca_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
                 raise HTTPException(503, "Alpaca Broker API is not configured. Set ALPACA_BROKER_API_KEY and ALPACA_BROKER_API_SECRET.")
             raise HTTPException(503, "Alpaca Trading API is not configured. Set APCA_API_KEY_ID and APCA_API_SECRET_KEY.")
 
+    _broker_account_locks: dict[str, asyncio.Lock] = {}
+
     async def _get_or_create_broker_account(user: dict) -> str:
-        """Broker mode only: get or create a per-user sub-account."""
+        """Broker mode only: get or create a per-user sub-account (TOCTOU-safe)."""
         user_id = user["user_id"]
-        user_doc = await db.users.find_one({"user_id": user_id}, {"_id": 0})
-        account_id = (user_doc or {}).get("alpaca_account_id")
-        if account_id:
+        lock = _broker_account_locks.setdefault(user_id, asyncio.Lock())
+        async with lock:
+            user_doc = await db.users.find_one({"user_id": user_id}, {"_id": 0})
+            account_id = (user_doc or {}).get("alpaca_account_id")
+            if account_id:
+                return account_id
+
+            given_name = user.get("name", "Paper").split()[0] if user.get("name") else "Paper"
+            family_name = (
+                user.get("name", "Trader").split()[-1]
+                if user.get("name") and len(user.get("name", "").split()) > 1
+                else "Trader"
+            )
+            email = user.get("email", f"{user_id}@marketflux.paper")
+
+            result = await asyncio.to_thread(
+                broker_create_trading_account,
+                given_name=given_name,
+                family_name=family_name,
+                email=email,
+            )
+            if not result:
+                raise HTTPException(503, "Failed to create Alpaca sub-account. Check Broker API credentials.")
+
+            account_id = result["account_id"]
+            await db.users.update_one(
+                {"user_id": user_id},
+                {"$set": {"alpaca_account_id": account_id}},
+                upsert=True,
+            )
             return account_id
-
-        given_name = user.get("name", "Paper").split()[0] if user.get("name") else "Paper"
-        family_name = (
-            user.get("name", "Trader").split()[-1]
-            if user.get("name") and len(user.get("name", "").split()) > 1
-            else "Trader"
-        )
-        email = user.get("email", f"{user_id}@marketflux.paper")
-
-        result = await asyncio.to_thread(
-            broker_create_trading_account,
-            given_name=given_name,
-            family_name=family_name,
-            email=email,
-        )
-        if not result:
-            raise HTTPException(503, "Failed to create Alpaca sub-account. Check Broker API credentials.")
-
-        account_id = result["account_id"]
-        await db.users.update_one(
-            {"user_id": user_id},
-            {"$set": {"alpaca_account_id": account_id}},
-            upsert=True,
-        )
-        return account_id
 
     # ------------------------------------------------------------------
     # Health / config check
@@ -211,8 +218,12 @@ def build_alpaca_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
     @router.get("/orders/{order_id}")
     async def alpaca_get_order(order_id: str, request: Request):
         _require_configured()
-        await require_user(request)
-        order = await asyncio.to_thread(get_order, order_id)
+        user = await require_user(request)
+        if is_broker_mode():
+            account_id = await _get_or_create_broker_account(user)
+            order = await asyncio.to_thread(broker_get_order, account_id, order_id)
+        else:
+            order = await asyncio.to_thread(get_order, order_id)
         if not order:
             raise HTTPException(404, "Order not found.")
         return {"item": order}
@@ -233,8 +244,12 @@ def build_alpaca_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
     @router.delete("/orders")
     async def alpaca_cancel_all_orders(request: Request):
         _require_configured()
-        await require_user(request)
-        results = await asyncio.to_thread(cancel_all_orders)
+        user = await require_user(request)
+        if is_broker_mode():
+            account_id = await _get_or_create_broker_account(user)
+            results = await asyncio.to_thread(broker_cancel_all_orders, account_id)
+        else:
+            results = await asyncio.to_thread(cancel_all_orders)
         return {"cancelled": results, "total": len(results)}
 
     # ------------------------------------------------------------------
@@ -268,8 +283,12 @@ def build_alpaca_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
     @router.post("/positions/liquidate")
     async def alpaca_liquidate_all(request: Request):
         _require_configured()
-        await require_user(request)
-        results = await asyncio.to_thread(close_all_positions)
+        user = await require_user(request)
+        if is_broker_mode():
+            account_id = await _get_or_create_broker_account(user)
+            results = await asyncio.to_thread(broker_close_all_positions, account_id)
+        else:
+            results = await asyncio.to_thread(close_all_positions)
         return {"closed": results, "total": len(results)}
 
     # ------------------------------------------------------------------

@@ -49,9 +49,9 @@ function Glyph({ shape, color }) {
 }
 
 function rankColor(idx) {
-  if (idx === 0) return 'text-yellow-400';
+  if (idx === 0) return 'text-slate-400';
   if (idx === 1) return 'text-zinc-300';
-  if (idx === 2) return 'text-amber-600';
+  if (idx === 2) return 'text-slate-400';
   return 'text-muted-foreground';
 }
 
@@ -168,7 +168,7 @@ export default function PilotLeaderboard() {
       <header className="border-b border-border bg-card/40 backdrop-blur-sm">
         <div className="max-w-6xl mx-auto px-4 py-5 flex items-center justify-between gap-3 flex-wrap">
           <div className="flex items-center gap-3 min-w-0">
-            <Trophy className="w-6 h-6 text-yellow-400" />
+            <Trophy className="w-6 h-6 text-slate-400" />
             <div className="min-w-0">
               <h1 className="text-xl font-semibold">Pilot Leaderboard</h1>
               <p className="text-xs text-muted-foreground">

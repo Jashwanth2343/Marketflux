@@ -221,8 +221,8 @@ export default function ThesisNew() {
                     Explain why the next few weeks or quarters matter. The evidence engine can only help if the claim is time-aware.
                   </p>
                 </div>
-                <div className="rounded-2xl border border-amber-400/15 bg-amber-400/10 p-4">
-                  <div className="flex items-center gap-2 text-amber-200">
+                <div className="rounded-2xl border border-slate-400/15 bg-slate-400/10 p-4">
+                  <div className="flex items-center gap-2 text-slate-400">
                     <ShieldCheck className="h-4 w-4" />
                     <span className="font-medium">Clear invalidation</span>
                   </div>

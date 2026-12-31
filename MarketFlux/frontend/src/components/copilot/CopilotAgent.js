@@ -1,1159 +1,1077 @@
-import { useEffect, useRef, useState, useCallback } from 'react';
-import { useAuth } from '@/contexts/AuthContext';
+import { useEffect, useRef, useState, useCallback, useMemo } from 'react';
+import { Link } from 'react-router-dom';
 import {
-    Plane, Send, Loader2, Brain, Wrench, CheckCircle2, AlertTriangle,
-    ArrowUpCircle, ArrowDownCircle, XCircle, ShieldCheck, Square,
-    Shield, Zap, Cpu, ChevronDown, History,
-    ShieldAlert, ShieldX, Gauge, FlaskConical, BarChart3, Crosshair,
-    Users, GraduationCap, Award, Compass, Calculator, Swords,
-    TrendingUp, TrendingDown, CalendarClock, Slash, BookMarked,
+  ArrowUp,
+  ArrowUpRight,
+  ArrowDownRight,
+  BookMarked,
+  Check,
+  ChevronDown,
+  Clock,
+  Loader2,
+  Plus,
+  RefreshCw,
+  ShieldCheck,
+  SlidersHorizontal,
+  Square,
+  X,
+  AlertCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { Button } from '@/components/ui/button';
-import { API_BASE } from '@/lib/api';
-import api from '@/lib/api';
+import { useAuth } from '@/contexts/AuthContext';
+import api, { API_BASE } from '@/lib/api';
 import CopilotMemory from '@/components/copilot/CopilotMemory';
 import RichMarkdown from '@/components/RichMarkdown';
 
-// Three curated "starter" cards for the empty/landing state.
-const HERO_CARDS = [
-    { icon: Gauge, title: 'Score & size a name', sub: 'Quant conviction + risk-based sizing',
-      prompt: 'Score NVDA on your 20-signal model and size it to its risk' },
-    { icon: Users, title: 'Convene the research team', sub: '5 analysts in parallel → a verdict',
-      prompt: 'Convene the research team on NVDA, then give me your verdict' },
-    { icon: GraduationCap, title: 'Review & learn', sub: 'Grade my book, learn from outcomes',
-      prompt: 'Review my track record and tell me what to learn from it' },
-];
-
-// Quick-prompt chips shown under the composer.
-const SUGGESTIONS = [
-    'Run a portfolio risk X-ray and show my crash exposure',
-    'Backtest an RSI dip-buy on AAPL & MSFT over the last 3 years',
-    'Rank AMD, AVGO, MU, INTC by conviction and buy the best',
-    'What should I trim or add right now?',
-];
-
-// Slash commands — power-user shortcuts. `stub` fills the box for a ticker;
-// `prompt` fires immediately.
-const SLASH = [
-    { cmd: '/debate', icon: Swords, desc: 'Bull vs Bear committee + verdict', stub: 'Bull vs Bear debate, then your verdict, on: ' },
-    { cmd: '/regime', icon: Compass, desc: 'Read the tape & how to position', prompt: 'What market regime are we in and how should I position?' },
-    { cmd: '/whatif', icon: Calculator, desc: 'Simulate a trade’s portfolio impact', stub: 'Simulate the portfolio impact of buying: ' },
-    { cmd: '/score', icon: Gauge, desc: 'Quant conviction score + sizing', stub: 'Score and risk-size: ' },
-    { cmd: '/research', icon: Users, desc: 'Convene the 5-analyst team', stub: 'Convene the research team, then a verdict, on: ' },
-    { cmd: '/earnings', icon: CalendarClock, desc: 'Earnings catalyst intel', stub: 'Earnings catalyst risk for: ' },
-    { cmd: '/risk', icon: Shield, desc: 'Portfolio risk X-ray', prompt: 'Run a portfolio risk X-ray and show my crash exposure' },
-    { cmd: '/backtest', icon: FlaskConical, desc: 'Backtest a strategy idea', stub: 'Backtest this strategy idea: ' },
-    { cmd: '/review', icon: GraduationCap, desc: 'Review my record & learn', prompt: 'Review my track record and tell me what to learn from it' },
+const STARTERS = [
+  'Analyze my current positions and flag concentration risk',
+  'Score NVDA on the quant model and suggest position sizing',
+  'Compare AAPL vs MSFT risk-adjusted momentum over 90 days',
 ];
 
 let _mid = 0;
 const nextId = () => `m${Date.now()}_${_mid++}`;
 
-// ===========================================================================
-// Activity renderers — thinking lines, collapsible tool pills, result cards
-// ===========================================================================
-
-function ThinkingRow({ text }) {
-    return (
-        <div className="flex items-start gap-2.5 text-[13px] text-muted-foreground animate-in fade-in duration-300">
-            <Brain className="mt-0.5 h-3.5 w-3.5 flex-shrink-0 text-primary/70" />
-            <span className="leading-relaxed">{text}</span>
-        </div>
-    );
+function fmtUsd(v) {
+  if (v == null || !Number.isFinite(Number(v))) return '—';
+  return Number(v).toLocaleString('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 2 });
 }
 
-// Composer-style collapsible status pill with an elapsed-time badge.
-function ToolPill({ item }) {
-    const [open, setOpen] = useState(false);
-    const done = item.status != null;
-    const failed = done && item.ok === false;
-    const code = item.name === 'run_python' ? item.args?.code : null;
-    const hasDetail = !!code || (done && !!item.summary);
-    const elapsed = item.elapsed != null ? `${item.elapsed}s` : null;
-    return (
-        <div className={`overflow-hidden rounded-xl border transition-colors animate-in fade-in slide-in-from-left-1 duration-300 ${
-            item.is_trade ? 'border-primary/30 bg-primary/[0.06]' : 'border-border bg-card'
-        }`}>
-            <button
-                type="button"
-                onClick={() => hasDetail && setOpen((o) => !o)}
-                className={`flex w-full items-center gap-2.5 px-3 py-2 text-left ${hasDetail ? 'cursor-pointer' : 'cursor-default'}`}
+function fmtSignedUsd(v) {
+  if (v == null || !Number.isFinite(Number(v))) return '—';
+  const n = Number(v);
+  const sign = n > 0 ? '+' : n < 0 ? '-' : '';
+  return `${sign}${fmtUsd(Math.abs(n))}`;
+}
+
+/* ---------------------------------------------------------------------------
+   Liquid Co-Invest–style collapsible tool trace
+--------------------------------------------------------------------------- */
+function ToolTrace({ items, streaming }) {
+  const [open, setOpen] = useState(false);
+  const toolItems = items.filter((i) => i.kind === 'tool');
+  const thinkingItems = items.filter((i) => i.kind === 'thinking');
+
+  if (!toolItems.length && !thinkingItems.length) return null;
+
+  const doneCount = toolItems.filter((t) => t.status === 'done').length;
+  const failedCount = toolItems.filter((t) => t.status === 'done' && t.ok === false).length;
+  const totalSec = toolItems.reduce((acc, t) => acc + (Number(t.elapsed) || 0), 0);
+  const latestThinking = thinkingItems[thinkingItems.length - 1]?.message;
+  const activeTool = toolItems.find((t) => t.status == null);
+
+  const summary = streaming
+    ? activeTool
+      ? `${activeTool.label}…`
+      : latestThinking || 'Working…'
+    : toolItems.length > 0
+      ? `${doneCount} ${doneCount === 1 ? 'check' : 'checks'}${totalSec ? ` · ${totalSec}s` : ''}${failedCount ? ` · ${failedCount} warning${failedCount > 1 ? 's' : ''}` : ''}`
+      : 'Completed';
+
+  const hasSteps = toolItems.length > 0;
+  return (
+    <div className="mb-2.5">
+      <button
+        type="button"
+        onClick={() => hasSteps && setOpen((v) => !v)}
+        className={`inline-flex items-center gap-2 rounded-full border border-border bg-card px-2.5 py-1 text-[11px] font-mono text-muted-foreground transition-colors ${hasSteps ? 'hover:text-foreground hover:border-ring/40 cursor-pointer' : 'cursor-default'}`}
+      >
+        {streaming ? (
+          <Loader2 className="h-3 w-3 animate-spin text-foreground" />
+        ) : failedCount > 0 ? (
+          <AlertCircle className="h-3 w-3 text-slate-400" />
+        ) : (
+          <Check className="h-3 w-3 text-[#1ED49F]" />
+        )}
+        <span className="truncate max-w-[280px]">{summary}</span>
+        {hasSteps && <ChevronDown className={`h-3 w-3 transition-transform ${open ? 'rotate-180' : ''}`} />}
+      </button>
+
+      {open && hasSteps && (
+        <div className="mt-2 rounded-lg border border-border bg-card/70 divide-y divide-border/60">
+          {toolItems.map((t, idx) => (
+            <div key={`${t.name}-${idx}`} className="px-3 py-2 text-[11px] font-mono">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  {t.status == null ? (
+                    <Loader2 className="h-3 w-3 animate-spin text-muted-foreground flex-shrink-0" />
+                  ) : t.ok === false ? (
+                    <AlertCircle className="h-3 w-3 text-slate-400 flex-shrink-0" />
+                  ) : (
+                    <Check className="h-3 w-3 text-[#1ED49F] flex-shrink-0" />
+                  )}
+                  <span className="truncate text-foreground/90">{t.label}</span>
+                </div>
+                {t.elapsed != null && (
+                  <span className="text-muted-foreground tabular-nums flex-shrink-0">{t.elapsed}s</span>
+                )}
+              </div>
+              {t.summary && (
+                <div className="mt-1 pl-5 text-muted-foreground leading-relaxed">{t.summary}</div>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/* ---------------------------------------------------------------------------
+   Liquid Co-Invest–style Trade Confirmation Card
+--------------------------------------------------------------------------- */
+function ConfirmationCard({ trade, onAction, compact = false }) {
+  const isBuy = trade.side === 'buy';
+  const isCancel = trade.action === 'cancel_all';
+  const pending = trade.pending && !trade.resolved;
+  const rejected = trade.resolved === 'rejected';
+  const executed = trade.resolved === 'executed' || (!trade.pending && !rejected);
+
+  const actionLabel = isCancel
+    ? 'Cancel open orders'
+    : trade.action === 'close'
+      ? `Close ${trade.symbol}`
+      : `${isBuy ? 'Buy' : 'Sell'} ${trade.symbol}`;
+
+  const estPrice = trade.price || trade.limit_price || null;
+  const estNotional = estPrice && trade.qty ? Number(estPrice) * Number(trade.qty) : null;
+
+  const badgeText = rejected
+    ? 'Rejected'
+    : executed
+      ? (trade.status || 'Submitted')
+      : 'Awaiting confirm';
+
+  return (
+    <div
+      className={`rounded-xl border bg-card overflow-hidden ${
+        pending
+          ? isBuy
+            ? 'border-[#1ED49F]/35'
+            : isCancel
+              ? 'border-border'
+              : 'border-[#EF5350]/35'
+          : 'border-border'
+      }`}
+    >
+      <div className={`flex items-center justify-between gap-2 border-b border-border/80 ${compact ? 'px-3 py-2' : 'px-4 py-2.5'}`}>
+        <div className="flex items-center gap-2 min-w-0">
+          {!isCancel && (
+            <span
+              className={`inline-flex items-center rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wider ${
+                isBuy
+                  ? 'bg-[#1ED49F]/12 text-[#1ED49F]'
+                  : 'bg-[#EF5350]/12 text-[#EF5350]'
+              }`}
             >
-                <span className="flex-shrink-0">
-                    {!done ? <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
-                        : failed ? <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
-                            : <CheckCircle2 className="h-3.5 w-3.5 text-primary" />}
-                </span>
-                <span className="flex min-w-0 flex-1 items-center gap-1.5">
-                    {item.is_trade && <Wrench className="h-3 w-3 flex-shrink-0 text-primary" />}
-                    <span className="truncate text-[13px] font-medium text-foreground/90">
-                        {item.label}{!done ? '…' : ''}
-                    </span>
-                </span>
-                {elapsed && <span className="flex-shrink-0 font-mono text-[11px] text-muted-foreground">{elapsed}</span>}
-                {hasDetail && (
-                    <ChevronDown className={`h-3.5 w-3.5 flex-shrink-0 text-muted-foreground transition-transform ${open ? 'rotate-180' : ''}`} />
-                )}
-            </button>
-            {open && hasDetail && (
-                <div className="border-t border-border px-3 py-2">
-                    {code && (
-                        <pre className="mb-1.5 overflow-x-auto rounded-lg border border-border bg-muted/60 px-3 py-2 font-mono text-[11px] leading-relaxed text-foreground/90 whitespace-pre-wrap">
-                            {code}
-                        </pre>
-                    )}
-                    {done && item.summary && (
-                        <div className={`font-mono text-[11px] ${failed ? 'text-amber-500' : 'text-muted-foreground'}`}>
-                            → {item.summary}
-                        </div>
-                    )}
-                </div>
-            )}
+              {isBuy ? 'Long' : 'Short'}
+            </span>
+          )}
+          <span className="font-mono text-xs font-semibold text-foreground truncate">
+            {actionLabel}
+          </span>
         </div>
-    );
-}
-
-function TradeCard({ t, onAction }) {
-    const buy = t.side === 'buy';
-    const isCancel = t.action === 'cancel_all';
-    const Icon = isCancel ? XCircle : buy ? ArrowUpCircle : ArrowDownCircle;
-    const pending = t.pending && !t.resolved;
-    const rejected = t.resolved === 'rejected';
-    const tone = rejected || isCancel ? 'text-muted-foreground border-border'
-        : buy ? 'text-primary border-primary/40 bg-primary/[0.05]'
-            : 'text-amber-500 border-amber-500/40 bg-amber-500/[0.05]';
-    const acted = t.resolved === 'executed' || (!t.pending);
-    const verb = isCancel ? (acted ? 'Cancelled all open orders' : 'Cancel all open orders')
-        : t.action === 'close' ? `${acted ? 'Closed' : 'Close'} ${t.symbol}`
-            : `${acted ? (buy ? 'Bought' : 'Sold') : (buy ? 'Buy' : 'Sell')} ${t.qty} ${t.symbol}`;
-    const badge = rejected ? 'rejected'
-        : t.resolved === 'executed' ? (t.status || 'executed')
-            : pending ? 'needs approval' : t.status;
-    return (
-        <div className={`rounded-xl border px-3.5 py-2.5 animate-in fade-in zoom-in-95 duration-300 ${tone}`}>
-            <div className="flex items-center gap-3">
-                <Icon className="h-5 w-5 flex-shrink-0" />
-                <div className="flex-1 font-mono text-sm">
-                    <span className="font-semibold tracking-tight">{verb}</span>
-                    {t.order_type === 'limit' && t.limit_price ? <span className="ml-2 opacity-80">@ ${t.limit_price}</span> : null}
-                    {t.price && <span className="ml-2 opacity-80">@ ${t.price}</span>}
-                    {badge && <span className="ml-2 rounded-full bg-foreground/10 px-1.5 py-0.5 text-[10px] uppercase tracking-wider opacity-80">{badge}</span>}
-                </div>
-            </div>
-            {pending && (
-                <div className="mt-2.5 flex gap-2">
-                    <Button size="sm" onClick={() => onAction?.(t.proposal_id, 'approve')} disabled={!!t.resolving}
-                        className="h-8 flex-1 gap-1.5 rounded-lg">
-                        {t.resolving === 'approve' ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CheckCircle2 className="h-3.5 w-3.5" />} Approve
-                    </Button>
-                    <Button size="sm" variant="outline" onClick={() => onAction?.(t.proposal_id, 'reject')} disabled={!!t.resolving}
-                        className="h-8 gap-1.5 rounded-lg">
-                        <XCircle className="h-3.5 w-3.5" /> Reject
-                    </Button>
-                </div>
-            )}
-        </div>
-    );
-}
-
-// --- conviction-ledger capture (design-doc path b: one-click log) ----------
-function LogThesisButton({ message }) {
-    const [state, setState] = useState('idle'); // idle | form | saving | done
-    const [ticker, setTicker] = useState('');
-    const [direction, setDirection] = useState('long');
-
-    // Pull the strongest scored name from this turn's insight events.
-    const signal = (message.activity || []).filter((a) => a.kind === 'signals').pop();
-
-    const submit = async (sym, dir, score) => {
-        setState('saving');
-        try {
-            await api.post('/ledger/theses', {
-                ticker: sym,
-                direction: dir,
-                rationale: (message.content || '').slice(0, 8000),
-                agent_id: 'copilot',
-                composite_score: Number.isFinite(score) ? score : undefined,
-            });
-            setState('done');
-            toast.success(`Logged ${dir} ${sym} to the Conviction Ledger`);
-        } catch (err) {
-            setState('idle');
-            toast.error(err?.response?.data?.detail || 'Could not log the thesis.');
-        }
-    };
-
-    if (state === 'done') {
-        return (
-            <div className="mt-2 inline-flex items-center gap-1.5 font-mono text-[11px] text-primary">
-                <CheckCircle2 className="h-3 w-3" /> In the ledger — grading nightly vs SPY
-            </div>
-        );
-    }
-    if (state === 'form') {
-        return (
-            <div className="mt-2 flex items-center gap-1.5">
-                <input
-                    value={ticker}
-                    onChange={(e) => setTicker(e.target.value.toUpperCase())}
-                    placeholder="TICKER"
-                    maxLength={10}
-                    className="w-20 rounded border border-border bg-card px-2 py-1 font-mono text-[11px] focus:border-primary/60 focus:outline-none"
-                />
-                <select
-                    value={direction}
-                    onChange={(e) => setDirection(e.target.value)}
-                    className="rounded border border-border bg-card px-1.5 py-1 font-mono text-[11px]"
-                >
-                    <option value="long">long</option>
-                    <option value="short">short</option>
-                </select>
-                <button
-                    onClick={() => ticker && submit(ticker, direction)}
-                    disabled={!ticker}
-                    className="rounded border border-primary/40 bg-primary/10 px-2 py-1 font-mono text-[11px] text-primary hover:bg-primary/20 disabled:opacity-40"
-                >
-                    Log
-                </button>
-                <button onClick={() => setState('idle')}
-                    className="px-1 font-mono text-[11px] text-muted-foreground hover:text-foreground">
-                    ×
-                </button>
-            </div>
-        );
-    }
-    return (
-        <button
-            onClick={() => {
-                if (signal?.symbol) {
-                    const score = Number(signal.composite_score);
-                    submit(signal.symbol, score < 0 ? 'short' : 'long', score);
-                } else {
-                    setState('form');
-                }
-            }}
-            disabled={state === 'saving'}
-            className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-border bg-card px-2.5 py-1 font-mono text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-primary disabled:opacity-40"
-            data-testid="log-thesis-btn"
+        <span
+          className={`rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wider ${
+            rejected
+              ? 'border-border text-muted-foreground'
+              : executed
+                ? 'border-[#1ED49F]/30 bg-[#1ED49F]/10 text-[#1ED49F]'
+                : 'border-border bg-muted text-foreground'
+          }`}
         >
-            {state === 'saving' ? <Loader2 className="h-3 w-3 animate-spin" /> : <BookMarked className="h-3 w-3" />}
-            {signal?.symbol ? `Log ${signal.symbol} as thesis` : 'Log as thesis'}
-        </button>
-    );
-}
+          {badgeText}
+        </span>
+      </div>
 
-// --- intelligence "insight" renderers --------------------------------------
-const scoreColor = (s) =>
-    Number(s) >= 25 ? 'text-emerald-500' : Number(s) <= -25 ? 'text-red-500' : 'text-amber-500';
+      <div className={`${compact ? 'px-3 py-2.5' : 'px-4 py-3'} space-y-2.5`}>
+        {!isCancel && (
+          <div className="grid grid-cols-3 gap-2 text-xs font-mono tabular-nums">
+            <div>
+              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Qty</div>
+              <div className="mt-0.5 text-foreground font-medium">{trade.qty ?? 'All'}</div>
+            </div>
+            <div>
+              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                {trade.order_type === 'limit' ? 'Limit' : 'Est. price'}
+              </div>
+              <div className="mt-0.5 text-foreground font-medium">{estPrice ? fmtUsd(estPrice) : 'Market'}</div>
+            </div>
+            <div>
+              <div className="text-[10px] uppercase tracking-wider text-muted-foreground">Notional</div>
+              <div className="mt-0.5 text-foreground font-medium">{estNotional ? fmtUsd(estNotional) : '—'}</div>
+            </div>
+          </div>
+        )}
 
-function ScoreMeter({ score }) {
-    const v = Number(score) || 0;
-    const pct = Math.max(0, Math.min(100, (v + 100) / 2));
-    const col = v >= 25 ? 'bg-emerald-500' : v <= -25 ? 'bg-red-500' : 'bg-amber-500';
-    return (
-        <div className="relative h-1.5 w-full rounded-full bg-muted">
-            <span className="absolute left-1/2 top-1/2 h-2.5 w-px -translate-y-1/2 bg-foreground/30" />
-            <span className={`absolute top-0 h-1.5 w-2 rounded-full ${col}`} style={{ left: `calc(${pct}% - 4px)` }} />
+        <div className="flex items-center justify-between text-[11px] font-mono text-muted-foreground">
+          <span>Paper account · Alpaca</span>
+          <span className="uppercase">{trade.order_type || 'market'}</span>
         </div>
-    );
+
+        {pending && (
+          <div className="flex items-center gap-2 pt-1">
+            <button
+              type="button"
+              disabled={!!trade.resolving}
+              onClick={() => onAction?.(trade.proposal_id, 'approve')}
+              className={`flex-1 inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border text-xs font-medium transition-colors disabled:opacity-50 ${
+                isBuy
+                  ? 'border-[#1ED49F]/40 bg-[#1ED49F]/12 text-[#1ED49F] hover:bg-[#1ED49F]/20'
+                  : isCancel
+                    ? 'border-border bg-primary text-primary-foreground hover:opacity-90'
+                    : 'border-[#EF5350]/40 bg-[#EF5350]/12 text-[#EF5350] hover:bg-[#EF5350]/20'
+              }`}
+            >
+              {trade.resolving === 'approve' ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Check className="h-3.5 w-3.5" />
+              )}
+              Confirm order
+            </button>
+            <button
+              type="button"
+              disabled={!!trade.resolving}
+              onClick={() => onAction?.(trade.proposal_id, 'reject')}
+              className="inline-flex h-8 items-center justify-center rounded-lg border border-border bg-transparent px-3 text-xs font-medium text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors disabled:opacity-50"
+            >
+              Reject
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
 }
 
-function StatTile({ label, value, tone }) {
-    return (
-        <div className="rounded-lg border border-border bg-muted/40 px-2.5 py-1.5">
-            <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div>
-            <div className={`font-mono text-sm font-semibold ${tone || 'text-foreground'}`}>{value}</div>
-        </div>
-    );
-}
-
+/* ---------------------------------------------------------------------------
+   Compact compliance & insight cards (flat obsidian, zero gold)
+--------------------------------------------------------------------------- */
 function ComplianceCard({ item }) {
-    const d = item.decision;
-    const tone = d === 'BLOCK'
-        ? { c: 'text-red-500 border-red-500/40 bg-red-500/[0.06]', Icon: ShieldX, label: 'Blocked' }
-        : d === 'WARN'
-            ? { c: 'text-amber-500 border-amber-500/40 bg-amber-500/[0.06]', Icon: ShieldAlert, label: 'Cleared with notes' }
-            : { c: 'text-emerald-500 border-emerald-500/40 bg-emerald-500/[0.06]', Icon: ShieldCheck, label: 'Passed' };
-    const Icon = tone.Icon;
-    return (
-        <div className={`rounded-xl border px-3.5 py-2.5 text-xs animate-in fade-in zoom-in-95 duration-300 ${tone.c}`}>
-            <div className="flex items-center gap-2 font-semibold">
-                <Icon className="h-4 w-4 flex-shrink-0" />
-                <span className="text-[11px] uppercase tracking-wider">Pre-trade compliance — {tone.label}</span>
-                {item.symbol && (
-                    <span className="ml-auto font-mono opacity-80">
-                        {(item.side || '').toUpperCase()} {item.qty} {item.symbol}
-                    </span>
-                )}
-            </div>
-            {item.summary && <div className="mt-1.5 leading-relaxed text-foreground/80">{item.summary}</div>}
-            {Array.isArray(item.checks) && item.checks.length > 0 && (
-                <div className="mt-2 space-y-1">
-                    {item.checks.map((c, i) => (
-                        <div key={i} className="flex items-start gap-1.5 font-mono text-[11px]">
-                            <span className={c.status === 'block' ? 'text-red-500' : c.status === 'warn' ? 'text-amber-500' : 'text-emerald-500/80'}>
-                                {c.status === 'block' ? '✕' : c.status === 'warn' ? '!' : '✓'}
-                            </span>
-                            <span className="text-muted-foreground">{c.rule}:</span>
-                            <span className="text-foreground/70">{c.detail}</span>
-                        </div>
-                    ))}
-                </div>
-            )}
-        </div>
-    );
-}
-
-function SignalsInsight({ item }) {
-    const s = Number(item.composite_score);
-    return (
-        <>
-            <div className="flex items-center justify-between">
-                <div className="flex items-center gap-2 font-semibold text-foreground">
-                    <Gauge className="h-4 w-4 text-primary" /> {item.symbol} quant score
-                </div>
-                <span className={`font-mono text-sm font-bold ${scoreColor(s)}`}>{s} · {item.signal_label}</span>
-            </div>
-            <div className="mt-2"><ScoreMeter score={s} /></div>
-            {item.category_scores && (
-                <div className="mt-2.5 grid grid-cols-5 gap-1.5">
-                    {Object.entries(item.category_scores).map(([k, v]) => (
-                        <div key={k} className="text-center">
-                            <div className={`font-mono text-xs font-semibold ${scoreColor(Number(v))}`}>{Math.round(Number(v))}</div>
-                            <div className="text-[9px] uppercase tracking-wide text-muted-foreground">{k.slice(0, 4)}</div>
-                        </div>
-                    ))}
-                </div>
-            )}
-        </>
-    );
-}
-
-function ScanInsight({ item }) {
-    const ranked = item.ranked || [];
-    return (
-        <>
-            <div className="mb-2 flex items-center gap-2 font-semibold text-foreground">
-                <BarChart3 className="h-4 w-4 text-primary" /> Ranked by quant conviction
-            </div>
-            <div className="space-y-1">
-                {ranked.map((r, i) => (
-                    <div key={i} className="flex items-center gap-2 text-xs">
-                        <span className="w-4 text-muted-foreground">{i + 1}</span>
-                        <span className="w-14 font-mono font-semibold text-foreground">{r.symbol}</span>
-                        <div className="flex-1"><ScoreMeter score={Number(r.composite_score)} /></div>
-                        <span className={`w-10 text-right font-mono ${scoreColor(Number(r.composite_score))}`}>
-                            {Math.round(Number(r.composite_score))}
-                        </span>
-                    </div>
-                ))}
-            </div>
-        </>
-    );
-}
-
-function PortfolioRiskInsight({ item }) {
-    const worst = (item.stress_tests || []).reduce(
-        (a, b) => (a && a.portfolio_pct_change <= b.portfolio_pct_change ? a : b), null);
-    return (
-        <>
-            <div className="mb-2 flex items-center gap-2 font-semibold text-foreground">
-                <Shield className="h-4 w-4 text-primary" /> Portfolio risk X-ray
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-                <StatTile label="Beta" value={item.portfolio_beta ?? '—'} />
-                <StatTile label="95% VaR" value={item.var_95 != null ? `${item.var_95}%` : '—'} tone="text-amber-500" />
-                <StatTile label="Max DD" value={item.max_drawdown != null ? `${item.max_drawdown}%` : '—'} tone="text-red-500" />
-            </div>
-            {worst && (
-                <div className="mt-2 text-[11px] text-muted-foreground">
-                    Worst stress — <span className="font-mono text-red-500">{worst.scenario} {worst.portfolio_pct_change}%</span>
-                </div>
-            )}
-            {item.concentration_warning && (
-                <div className="mt-1 text-[11px] text-muted-foreground">{item.concentration_warning}</div>
-            )}
-        </>
-    );
-}
-
-function StockRiskInsight({ item }) {
-    const s = item.sizing_recommendation || {};
-    return (
-        <>
-            <div className="mb-2 flex items-center gap-2 font-semibold text-foreground">
-                <Crosshair className="h-4 w-4 text-primary" /> {item.ticker} risk profile
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-                <StatTile label="Beta" value={item.beta ?? '—'} />
-                <StatTile label="Volatility" value={item.annualised_volatility_pct != null ? `${item.annualised_volatility_pct}%` : '—'} />
-                <StatTile label="95% VaR" value={item.var_95_daily_pct != null ? `${item.var_95_daily_pct}%` : '—'} tone="text-amber-500" />
-            </div>
-            {s.label && (
-                <div className="mt-2 flex flex-wrap items-center gap-2 text-[11px]">
-                    <span className="rounded-full px-2 py-0.5 font-mono uppercase tracking-wide"
-                        style={{ color: s.color, background: `${s.color}1a` }}>{s.label}</span>
-                    <span className="text-muted-foreground">
-                        suggest <span className="font-mono text-foreground">{s.suggested_position_pct}%</span> ·
-                        max <span className="font-mono text-foreground">{s.max_position_pct}%</span> ·
-                        stop <span className="font-mono text-foreground">{s.stop_loss_pct}%</span>
-                    </span>
-                </div>
-            )}
-        </>
-    );
-}
-
-function BacktestInsight({ item }) {
-    const m = item.metrics || {};
-    const ret = Number(m.total_return_pct);
-    return (
-        <>
-            <div className="mb-2 flex items-center justify-between">
-                <div className="flex items-center gap-2 font-semibold text-foreground">
-                    <FlaskConical className="h-4 w-4 text-primary" /> Backtest — {item.strategy_name}
-                </div>
-                {item.period && (
-                    <span className="font-mono text-[10px] text-muted-foreground">{item.period.start} → {item.period.end}</span>
-                )}
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-                <StatTile label="Return" value={`${m.total_return_pct}%`} tone={ret >= 0 ? 'text-emerald-500' : 'text-red-500'} />
-                <StatTile label="Sharpe" value={m.sharpe} />
-                <StatTile label="Max DD" value={`${m.max_drawdown_pct}%`} tone="text-red-500" />
-                <StatTile label="CAGR" value={`${m.cagr_pct}%`} />
-                <StatTile label="Win rate" value={`${m.win_rate_pct}%`} />
-                <StatTile label="Trades" value={m.num_trades} />
-            </div>
-        </>
-    );
-}
-
-function ResearchInsight({ item }) {
-    const specialists = item.specialists || [];
-    return (
-        <>
-            <div className="mb-2 flex items-center justify-between">
-                <div className="flex items-center gap-2 font-semibold text-foreground">
-                    <Users className="h-4 w-4 text-primary" /> Research team — {item.symbol}
-                </div>
-                {item.signal_label && (
-                    <span className={`font-mono text-sm font-bold ${scoreColor(item.signal_score)}`}>
-                        {item.signal_label} · {item.signal_score}
-                    </span>
-                )}
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-                {specialists.map((s) => (
-                    <span key={s} className="rounded-full border border-border bg-muted/50 px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide text-muted-foreground">
-                        {s}
-                    </span>
-                ))}
-            </div>
-            <div className="mt-2 text-[11px] text-muted-foreground">
-                {specialists.length} specialists synthesized → full memo below.
-            </div>
-        </>
-    );
-}
-
-const GRADE_TONE = {
-    A: 'text-emerald-500 border-emerald-500/40 bg-emerald-500/10',
-    B: 'text-emerald-500 border-emerald-500/30 bg-emerald-500/[0.07]',
-    C: 'text-amber-500 border-amber-500/40 bg-amber-500/10',
-    D: 'text-orange-500 border-orange-500/40 bg-orange-500/10',
-    F: 'text-red-500 border-red-500/40 bg-red-500/10',
-};
-
-function ReviewInsight({ item }) {
-    const stats = item.stats || {};
-    const lessons = item.lessons || [];
-    const gradeKey = (item.grade || '').toString().charAt(0).toUpperCase();
-    const gradeTone = GRADE_TONE[gradeKey] || 'text-muted-foreground border-border';
-    return (
-        <>
-            <div className="mb-2 flex items-center justify-between">
-                <div className="flex items-center gap-2 font-semibold text-foreground">
-                    <GraduationCap className="h-4 w-4 text-primary" /> Self-review &amp; learning
-                </div>
-                {item.grade && (
-                    <span className={`flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-bold uppercase tracking-wide ${gradeTone}`}>
-                        <Award className="h-3 w-3" /> {item.grade}
-                    </span>
-                )}
-            </div>
-            {item.assessment && <div className="leading-relaxed text-foreground/80">{item.assessment}</div>}
-            <div className="mt-2 grid grid-cols-3 gap-1.5">
-                <StatTile label="Period" value={stats.period_return_pct != null ? `${stats.period_return_pct}%` : '—'}
-                    tone={Number(stats.period_return_pct) >= 0 ? 'text-emerald-500' : 'text-red-500'} />
-                <StatTile label="Positions" value={stats.open_positions ?? '—'} />
-                <StatTile label="Reviewed" value={stats.decisions_reviewed ?? '—'} />
-            </div>
-            {lessons.length > 0 && (
-                <div className="mt-2.5">
-                    <div className="mb-1 flex items-center gap-1.5 text-[10px] uppercase tracking-wider text-primary">
-                        <Brain className="h-3 w-3" /> {item.lessons_learned_count > 0
-                            ? `Committed ${item.lessons_learned_count} lesson(s) to memory`
-                            : 'Lessons'}
-                    </div>
-                    <ul className="space-y-1">
-                        {lessons.map((l, i) => (
-                            <li key={i} className="flex items-start gap-1.5 text-[11px] text-foreground/75">
-                                <span className="mt-1 h-1 w-1 flex-shrink-0 rounded-full bg-primary/70" />
-                                {l}
-                            </li>
-                        ))}
-                    </ul>
-                </div>
-            )}
-        </>
-    );
-}
-
-const REGIME_TONE = {
-    'risk-on': 'text-emerald-500', constructive: 'text-emerald-500', neutral: 'text-amber-500',
-    cautious: 'text-orange-500', 'risk-off': 'text-red-500',
-};
-
-function RegimeInsight({ item }) {
-    const tone = REGIME_TONE[item.risk_state] || 'text-foreground';
-    return (
-        <>
-            <div className="mb-2 flex items-center justify-between">
-                <div className="flex items-center gap-2 font-semibold text-foreground">
-                    <Compass className="h-4 w-4 text-primary" /> Market regime
-                </div>
-                <span className={`font-mono text-sm font-bold ${tone}`}>{item.regime_label}</span>
-            </div>
-            <div className="grid grid-cols-3 gap-1.5">
-                <StatTile label="VIX" value={item.vix != null ? `${item.vix} · ${item.vix_band}` : '—'} />
-                <StatTile label="SPY trend" value={item.spy_trend || '—'}
-                    tone={item.spy_trend === 'uptrend' ? 'text-emerald-500' : item.spy_trend === 'downtrend' ? 'text-red-500' : undefined} />
-                <StatTile label="Breadth" value={item.breadth_pct != null ? `${item.breadth_pct}%` : '—'} />
-            </div>
-            <div className="mt-2 flex items-center gap-2 text-[11px]">
-                <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 font-mono text-primary">
-                    Exposure {item.suggested_gross_exposure}
-                </span>
-                <span className="text-muted-foreground">{item.playbook}</span>
-            </div>
-        </>
-    );
-}
-
-function SimulationInsight({ item }) {
-    const before = item.before || {}, after = item.after || {};
-    const d = item.compliance_decision;
-    const decTone = d === 'BLOCK' ? 'text-red-500 border-red-500/40 bg-red-500/10'
-        : d === 'WARN' ? 'text-amber-500 border-amber-500/40 bg-amber-500/10'
-            : 'text-emerald-500 border-emerald-500/40 bg-emerald-500/10';
-    return (
-        <>
-            <div className="mb-2 flex items-center justify-between">
-                <div className="flex items-center gap-2 font-semibold text-foreground">
-                    <Calculator className="h-4 w-4 text-primary" /> What-if: {(item.side || '').toUpperCase()} {item.qty} {item.symbol}
-                </div>
-                {d && <span className={`rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide ${decTone}`}>{d}</span>}
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-                {[['Before', before], ['After', after]].map(([label, s]) => (
-                    <div key={label} className="rounded-lg border border-border bg-muted/40 px-2.5 py-2">
-                        <div className="mb-1 text-[10px] uppercase tracking-wider text-muted-foreground">{label}</div>
-                        <div className="flex justify-between font-mono text-xs"><span className="text-muted-foreground">Weight</span><span className="font-semibold text-foreground">{s.weight_pct}%</span></div>
-                        <div className="flex justify-between font-mono text-xs"><span className="text-muted-foreground">Cash</span><span className="text-foreground">${Math.round(s.cash || 0).toLocaleString()}</span></div>
-                        <div className="flex justify-between font-mono text-xs"><span className="text-muted-foreground">Buying pwr</span><span className="text-foreground">${Math.round(s.buying_power || 0).toLocaleString()}</span></div>
-                    </div>
-                ))}
-            </div>
-            {item.largest_position_after && (
-                <div className="mt-2 text-[11px] text-muted-foreground">
-                    Largest position after — <span className="font-mono text-foreground">{item.largest_position_after.symbol} {item.largest_position_after.weight_pct}%</span>
-                </div>
-            )}
-        </>
-    );
-}
-
-const VERDICT_TONE = {
-    Bullish: 'text-emerald-500 border-emerald-500/40 bg-emerald-500/10',
-    Bearish: 'text-red-500 border-red-500/40 bg-red-500/10',
-    Neutral: 'text-amber-500 border-amber-500/40 bg-amber-500/10',
-};
-
-function DebateInsight({ item }) {
-    const vTone = VERDICT_TONE[item.verdict] || 'text-muted-foreground border-border';
-    return (
-        <>
-            <div className="mb-2 flex items-center justify-between">
-                <div className="flex items-center gap-2 font-semibold text-foreground">
-                    <Swords className="h-4 w-4 text-primary" /> Bull vs Bear — {item.symbol}
-                </div>
-                {item.verdict && (
-                    <span className={`rounded-full border px-2 py-0.5 font-mono text-[10px] font-bold uppercase tracking-wide ${vTone}`}>
-                        {item.verdict}{item.conviction ? ` · ${item.conviction}` : ''}
-                    </span>
-                )}
-            </div>
-            <div className="grid gap-2 sm:grid-cols-2">
-                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/[0.05] p-2.5">
-                    <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-emerald-500">
-                        <TrendingUp className="h-3 w-3" /> Bull case
-                    </div>
-                    <p className="text-[11px] leading-relaxed text-foreground/80">{item.bull_case || '—'}</p>
-                </div>
-                <div className="rounded-lg border border-red-500/30 bg-red-500/[0.05] p-2.5">
-                    <div className="mb-1 flex items-center gap-1.5 text-[10px] font-semibold uppercase tracking-wider text-red-500">
-                        <TrendingDown className="h-3 w-3" /> Bear case
-                    </div>
-                    <p className="text-[11px] leading-relaxed text-foreground/80">{item.bear_case || '—'}</p>
-                </div>
-            </div>
-            {(item.summary || item.recommended_action) && (
-                <div className="mt-2 rounded-lg border border-border bg-muted/40 p-2.5">
-                    {item.recommended_action && (
-                        <div className="text-[11px] text-foreground/90"><span className="font-semibold text-foreground">Action:</span> {item.recommended_action}</div>
-                    )}
-                    {item.summary && <div className="mt-1 text-[11px] text-muted-foreground">{item.summary}</div>}
-                    {item.key_swing_factor && <div className="mt-1 text-[11px] text-muted-foreground"><span className="text-foreground/70">Swing factor:</span> {item.key_swing_factor}</div>}
-                </div>
-            )}
-        </>
-    );
-}
-
-function EarningsInsight({ item }) {
-    const days = item.days_until_earnings;
-    const near = typeof days === 'number' && days >= 0 && days <= 7;
-    const sp = item.surprise_probability || {};
-    const bs = item.beat_statistics || {};
-    return (
-        <>
-            <div className="mb-2 flex items-center justify-between">
-                <div className="flex items-center gap-2 font-semibold text-foreground">
-                    <CalendarClock className="h-4 w-4 text-primary" /> Earnings catalyst — {item.symbol}
-                </div>
-                {item.next_earnings_date && (
-                    <span className={`rounded-full border px-2 py-0.5 font-mono text-[10px] uppercase tracking-wide ${near ? 'text-amber-500 border-amber-500/40 bg-amber-500/10' : 'text-muted-foreground border-border'}`}>
-                        {item.next_earnings_date}{typeof days === 'number' ? ` · ${days}d` : ''}
-                    </span>
-                )}
-            </div>
-            <div className="grid grid-cols-2 gap-1.5">
-                <StatTile label="Beat rate" value={bs.beat_rate != null ? `${bs.beat_rate}%` : (bs.beats != null ? `${bs.beats}/${bs.total ?? '?'}` : '—')} />
-                <StatTile label="Surprise lean" value={sp.direction || sp.label || sp.probability != null ? (sp.direction || sp.label || `${sp.probability}%`) : '—'} />
-            </div>
-            {near && (
-                <div className="mt-2 text-[11px] text-amber-500">⚠ Earnings within a week — consider waiting or sizing smaller.</div>
-            )}
-        </>
-    );
+  const blocked = item.decision === 'BLOCK';
+  const warn = item.decision === 'WARN';
+  return (
+    <div className="rounded-lg border border-border bg-card px-3 py-2.5 text-xs">
+      <div className="flex items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 font-mono text-[11px] font-medium text-foreground">
+          <ShieldCheck className={`h-3.5 w-3.5 ${blocked ? 'text-[#EF5350]' : warn ? 'text-slate-400' : 'text-[#1ED49F]'}`} />
+          Pre-trade check
+        </span>
+        <span className={`font-mono text-[10px] uppercase tracking-wider ${
+          blocked ? 'text-[#EF5350]' : warn ? 'text-slate-400' : 'text-[#1ED49F]'
+        }`}>
+          {item.decision}
+        </span>
+      </div>
+      {item.summary && <p className="mt-1 text-[11px] text-muted-foreground">{item.summary}</p>}
+    </div>
+  );
 }
 
 function InsightCard({ item }) {
-    let body = null;
-    if (item.kind === 'signals') body = <SignalsInsight item={item} />;
-    else if (item.kind === 'scan') body = <ScanInsight item={item} />;
-    else if (item.kind === 'portfolio_risk') body = <PortfolioRiskInsight item={item} />;
-    else if (item.kind === 'stock_risk') body = <StockRiskInsight item={item} />;
-    else if (item.kind === 'backtest') body = <BacktestInsight item={item} />;
-    else if (item.kind === 'research') body = <ResearchInsight item={item} />;
-    else if (item.kind === 'review') body = <ReviewInsight item={item} />;
-    else if (item.kind === 'regime') body = <RegimeInsight item={item} />;
-    else if (item.kind === 'simulation') body = <SimulationInsight item={item} />;
-    else if (item.kind === 'debate') body = <DebateInsight item={item} />;
-    else if (item.kind === 'earnings') body = <EarningsInsight item={item} />;
-    else return null;
+  if (item.kind === 'signals' && item.symbol) {
+    const score = Number(item.composite_score || 0);
+    const tone = score >= 25 ? 'text-[#1ED49F]' : score <= -25 ? 'text-[#EF5350]' : 'text-slate-400';
     return (
-        <div className="rounded-xl border border-border bg-card px-3.5 py-3 text-xs shadow-sm animate-in fade-in zoom-in-95 duration-300">
-            {body}
+      <div className="rounded-lg border border-border bg-card px-3.5 py-2.5 flex items-center justify-between gap-3">
+        <div>
+          <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground">Quant signal</div>
+          <div className="mt-0.5 font-mono text-sm font-semibold text-foreground">{item.symbol}</div>
         </div>
+        <div className="text-right font-mono tabular-nums">
+          <div className={`text-sm font-semibold ${tone}`}>{score > 0 ? '+' : ''}{score.toFixed(1)}</div>
+          <div className="text-[10px] uppercase tracking-wider text-muted-foreground">{item.label || 'Neutral'}</div>
+        </div>
+      </div>
     );
+  }
+  if (item.kind === 'portfolio_risk' || item.kind === 'stock_risk') {
+    const riskVar = item.var_95 ?? item.var_95_daily_pct;
+    return (
+      <div className="rounded-lg border border-border bg-card px-3.5 py-2.5">
+        <div className="font-mono text-[10px] uppercase tracking-wider text-muted-foreground mb-1.5">
+          {item.kind === 'stock_risk' ? `Risk · ${item.symbol || ''}` : 'Portfolio risk'}
+        </div>
+        <div className="grid grid-cols-3 gap-2 font-mono text-xs tabular-nums">
+          <div>
+            <div className="text-[10px] text-muted-foreground">Beta</div>
+            <div className="text-foreground font-medium">{item.beta ?? item.portfolio_beta ?? '—'}</div>
+          </div>
+          <div>
+            <div className="text-[10px] text-muted-foreground">95% VaR</div>
+            <div className="text-[#EF5350] font-medium">{riskVar != null ? `${riskVar}%` : '—'}</div>
+          </div>
+          <div>
+            <div className="text-[10px] text-muted-foreground">Vol</div>
+            <div className="text-foreground font-medium">{item.volatility_annual_pct != null ? `${item.volatility_annual_pct}%` : '—'}</div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+  if (item.kind === 'regime' && item.regime) {
+    return (
+      <div className="rounded-lg border border-border bg-card px-3.5 py-2.5 flex items-center justify-between text-xs font-mono">
+        <span className="text-muted-foreground uppercase text-[10px] tracking-wider">Market regime</span>
+        <span className="text-foreground capitalize font-medium">{item.regime}</span>
+      </div>
+    );
+  }
+  if (item.kind === 'earnings' && item.symbol) {
+    return (
+      <div className="rounded-lg border border-border bg-card px-3.5 py-2.5 flex items-center justify-between text-xs font-mono">
+        <span className="text-foreground font-medium">{item.symbol} earnings</span>
+        <span className="text-muted-foreground">{item.next_date || '—'}</span>
+      </div>
+    );
+  }
+  return null;
 }
 
-function ActivityTimeline({ items, onTradeAction }) {
-    if (!items?.length) return null;
+/* ---------------------------------------------------------------------------
+   One-click Conviction Ledger capture
+--------------------------------------------------------------------------- */
+function LogThesisButton({ message }) {
+  const [state, setState] = useState('idle');
+  const [ticker, setTicker] = useState('');
+  const [direction, setDirection] = useState('long');
+  const signal = (message.activity || []).filter((a) => a.kind === 'insight' && a.symbol).pop();
+
+  const submit = async (sym, dir, score) => {
+    setState('saving');
+    try {
+      await api.post('/ledger/theses', {
+        ticker: sym,
+        direction: dir,
+        rationale: (message.content || '').slice(0, 8000),
+        agent_id: 'copilot',
+        composite_score: Number.isFinite(score) ? score : undefined,
+      });
+      setState('done');
+      toast.success(`Logged ${dir} ${sym} to Ledger`);
+    } catch (err) {
+      setState('idle');
+      toast.error(err?.response?.data?.detail || 'Could not log thesis');
+    }
+  };
+
+  if (state === 'done') {
     return (
-        <div className="relative mb-3 space-y-2 pl-4">
-            <span className="absolute bottom-1 left-0 top-1 w-px bg-gradient-to-b from-primary/40 via-primary/15 to-transparent" />
-            {items.map((it, i) => {
-                if (it.kind === 'thinking') return <ThinkingRow key={i} text={it.message} />;
-                if (it.kind === 'tool') return <ToolPill key={i} item={it} />;
-                if (it.kind === 'compliance') return <ComplianceCard key={i} item={it} />;
-                if (it.kind === 'insight') return <InsightCard key={i} item={it} />;
-                if (it.kind === 'trade') return <TradeCard key={i} t={it} onAction={onTradeAction} />;
-                return null;
-            })}
-        </div>
+      <Link to="/ledger" className="mt-2 inline-flex items-center gap-1.5 text-[11px] font-mono text-[#1ED49F] hover:underline">
+        <Check className="h-3 w-3" /> Logged in Ledger · view
+      </Link>
     );
+  }
+  if (state === 'form') {
+    return (
+      <div className="mt-2 flex items-center gap-1.5">
+        <input
+          value={ticker}
+          onChange={(e) => setTicker(e.target.value.toUpperCase())}
+          placeholder="TICKER"
+          maxLength={10}
+          className="w-20 rounded-md border border-border bg-background px-2 py-1 font-mono text-[11px] focus:border-ring focus:outline-none"
+        />
+        <select
+          value={direction}
+          onChange={(e) => setDirection(e.target.value)}
+          className="rounded-md border border-border bg-background px-1.5 py-1 font-mono text-[11px]"
+        >
+          <option value="long">long</option>
+          <option value="short">short</option>
+        </select>
+        <button
+          type="button"
+          onClick={() => ticker && submit(ticker, direction)}
+          disabled={!ticker}
+          className="rounded-md bg-primary px-2.5 py-1 font-mono text-[11px] font-medium text-primary-foreground disabled:opacity-40"
+        >
+          Save
+        </button>
+        <button type="button" onClick={() => setState('idle')} className="p-1 text-muted-foreground hover:text-foreground">
+          <X className="h-3 w-3" />
+        </button>
+      </div>
+    );
+  }
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        if (signal?.symbol) {
+          const score = Number(signal.composite_score);
+          submit(signal.symbol, score < 0 ? 'short' : 'long', score);
+        } else {
+          setState('form');
+        }
+      }}
+      disabled={state === 'saving'}
+      className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-border bg-transparent px-2 py-1 font-mono text-[11px] text-muted-foreground hover:text-foreground hover:border-ring/50 transition-colors disabled:opacity-40"
+    >
+      {state === 'saving' ? <Loader2 className="h-3 w-3 animate-spin" /> : <BookMarked className="h-3 w-3" />}
+      {signal?.symbol ? `Log ${signal.symbol} thesis` : 'Log thesis'}
+    </button>
+  );
 }
 
-function AgentAvatar({ size = 'sm' }) {
-    const dim = size === 'lg' ? 'h-14 w-14' : 'h-8 w-8';
-    const icon = size === 'lg' ? 'h-7 w-7' : 'h-4 w-4';
-    return (
-        <div className={`relative flex ${dim} flex-shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-primary/25 to-primary/5 ring-1 ring-primary/30 shadow-[0_0_24px_-6px_hsl(var(--primary)/0.55)]`}>
-            <Plane className={`${icon} text-primary`} />
-        </div>
-    );
-}
+/* ---------------------------------------------------------------------------
+   Main 3-pane Agent Desk
+--------------------------------------------------------------------------- */
+export default function CopilotAgent({ onOpenRoutines }) {
+  const { session } = useAuth();
+  const [messages, setMessages] = useState([]);
+  const [input, setInput] = useState('');
+  const [loading, setLoading] = useState(false);
+  const [showMemory, setShowMemory] = useState(false);
+  const [memorySignal, setMemorySignal] = useState(0);
+  const [showSettings, setShowSettings] = useState(false);
 
-// Reusable centered composer — used both on the landing screen and docked below.
-function Composer({ input, setInput, onSend, onStop, loading, autoFocus, placeholder, onCommand }) {
-    const taRef = useRef(null);
-    const firstToken = input.split(/\s/)[0].toLowerCase();
-    const showSlash = input.startsWith('/') && !input.includes(' ');
-    const matches = showSlash ? SLASH.filter((s) => s.cmd.startsWith(firstToken)) : [];
+  const [models, setModels] = useState([]);
+  const [model, setModel] = useState(() => localStorage.getItem('copilot_model') || 'gpt-4o-mini');
+  const [confirm, setConfirm] = useState(() => localStorage.getItem('copilot_confirm') !== 'false');
+  const [mode, setMode] = useState(() => (localStorage.getItem('copilot_mode') === 'research' ? 'research' : 'trade'));
 
-    const pick = (s) => {
-        if (s.prompt) { setInput(''); onCommand?.(s.prompt); }
-        else { setInput(s.stub); setTimeout(() => taRef.current?.focus(), 0); }
-    };
+  // Live desk state (left + right rails)
+  const [account, setAccount] = useState(null);
+  const [positions, setPositions] = useState([]);
+  const [pendingTrades, setPendingTrades] = useState([]);
+  const [recentTrades, setRecentTrades] = useState([]);
+  const [routines, setRoutines] = useState([]);
+  const [railLoading, setRailLoading] = useState(true);
 
-    return (
-        <div className="relative rounded-2xl border border-border bg-card shadow-lg shadow-black/5 transition-all focus-within:border-primary/50 focus-within:ring-2 focus-within:ring-primary/15">
-            {matches.length > 0 && (
-                <div className="absolute bottom-full left-0 right-0 mb-2 max-h-72 overflow-y-auto rounded-xl border border-border bg-popover shadow-xl animate-in fade-in slide-in-from-bottom-1 duration-150">
-                    <div className="sticky top-0 flex items-center gap-1.5 border-b border-border bg-popover px-3 py-1.5 text-[10px] font-mono uppercase tracking-wider text-muted-foreground">
-                        <Slash className="h-3 w-3" /> Commands
-                    </div>
-                    {matches.map((s) => {
-                        const Icon = s.icon;
-                        return (
-                            <button key={s.cmd} type="button" onClick={() => pick(s)}
-                                className="flex w-full items-center gap-2.5 px-3 py-2 text-left transition-colors hover:bg-muted">
-                                <Icon className="h-3.5 w-3.5 flex-shrink-0 text-primary" />
-                                <span className="font-mono text-xs font-semibold text-foreground">{s.cmd}</span>
-                                <span className="truncate text-[11px] text-muted-foreground">{s.desc}</span>
-                            </button>
-                        );
-                    })}
-                </div>
-            )}
-            <textarea
-                ref={taRef}
-                value={input}
-                autoFocus={autoFocus}
-                onChange={(e) => setInput(e.target.value)}
-                onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey) {
-                        if (matches.length > 0) { e.preventDefault(); pick(matches[0]); return; }
-                        e.preventDefault(); onSend();
-                    }
-                }}
-                rows={1}
-                placeholder={placeholder || 'Describe a trade idea, ask a question, or type / for commands…'}
-                className="max-h-40 w-full resize-none bg-transparent px-4 pt-3.5 pb-1.5 text-sm text-foreground outline-none placeholder:text-muted-foreground/70"
-            />
-            <div className="flex items-center justify-between px-3 pb-2.5">
-                <span className="font-mono text-[10px] text-muted-foreground/70">
-                    <kbd className="rounded bg-muted px-1">/</kbd> commands · <kbd className="rounded bg-muted px-1">⏎</kbd> send
-                </span>
-                {loading ? (
-                    <Button onClick={onStop} size="sm" variant="outline" className="h-8 gap-1.5 rounded-xl">
-                        <Square className="h-3 w-3 fill-current" /> Stop
-                    </Button>
-                ) : (
-                    <Button onClick={onSend} size="sm" disabled={!input.trim()} className="h-8 gap-1.5 rounded-xl shadow-lg shadow-primary/20">
-                        <Send className="h-3.5 w-3.5" /> Send
-                    </Button>
-                )}
-            </div>
-        </div>
-    );
-}
+  const sessionId = useRef(`copilot_${Date.now()}`);
+  const scrollRef = useRef(null);
+  const abortRef = useRef(null);
 
-export default function CopilotAgent() {
-    const { session } = useAuth();
-    const [messages, setMessages] = useState([]);
-    const [input, setInput] = useState('');
-    const [loading, setLoading] = useState(false);
-    const [memorySignal, setMemorySignal] = useState(0);
-    const [showMemory, setShowMemory] = useState(false);
-    const [models, setModels] = useState([]);
-    const [model, setModel] = useState(() => localStorage.getItem('copilot_model') || 'gemini-2.5-flash');
-    const [confirm, setConfirm] = useState(() => localStorage.getItem('copilot_confirm') !== 'false');
-    const [mode, setMode] = useState(() => localStorage.getItem('copilot_mode') === 'research' ? 'research' : 'trade');
-    const sessionId = useRef(`copilot_${Date.now()}`);
-    const scrollRef = useRef(null);
-    const abortRef = useRef(null);
+  const refreshDesk = useCallback(async () => {
+    try {
+      const [acctRes, posRes, pendRes, histRes, agentRes] = await Promise.allSettled([
+        api.get('/copilot/account'),
+        api.get('/copilot/positions'),
+        api.get('/copilot/trades/pending'),
+        api.get('/copilot/trades?limit=8'),
+        api.get('/copilot/agents'),
+      ]);
+      if (acctRes.status === 'fulfilled') setAccount(acctRes.value.data?.item || null);
+      if (posRes.status === 'fulfilled') setPositions(posRes.value.data?.items || []);
+      if (pendRes.status === 'fulfilled') setPendingTrades(pendRes.value.data?.items || []);
+      if (histRes.status === 'fulfilled') setRecentTrades(histRes.value.data?.items || []);
+      if (agentRes.status === 'fulfilled') setRoutines(agentRes.value.data?.items || []);
+    } finally {
+      setRailLoading(false);
+    }
+  }, []);
 
-    useEffect(() => {
-        scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
-    }, [messages]);
+  useEffect(() => {
+    refreshDesk();
+    const id = setInterval(refreshDesk, 30000);
+    return () => clearInterval(id);
+  }, [refreshDesk]);
 
-    useEffect(() => {
-        api.get('/copilot/models').then(({ data }) => {
-            const items = data?.items || [];
-            setModels(items);
-            setModel((cur) => (items.some((m) => m.key === cur) ? cur : (data?.default || 'gemini-2.5-flash')));
-        }).catch(() => { /* keep default */ });
-    }, []);
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
+  }, [messages]);
 
-    const onModelChange = useCallback((key) => {
-        setModel(key);
-        localStorage.setItem('copilot_model', key);
-    }, []);
+  useEffect(() => {
+    api.get('/copilot/models').then(({ data }) => {
+      const items = data?.items || [];
+      setModels(items);
+      setModel((cur) => (items.some((m) => m.key === cur) ? cur : (data?.default || 'gpt-4o-mini')));
+    }).catch(() => {});
+  }, []);
 
-    const toggleConfirm = useCallback(() => {
-        setConfirm((c) => { localStorage.setItem('copilot_confirm', String(!c)); return !c; });
-    const toggleMode = () =>
-        setMode((m) => { const n = m === 'trade' ? 'research' : 'trade'; localStorage.setItem('copilot_mode', n); return n; });
-    }, []);
+  useEffect(() => {
+    const ask = sessionStorage.getItem('copilot_ask');
+    if (ask) {
+      setInput(ask);
+      sessionStorage.removeItem('copilot_ask');
+    }
+  }, []);
 
-    const patchTradeByProposal = useCallback((pid, updates) => {
-        setMessages((prev) => prev.map((m) => {
-            if (m.role !== 'assistant' || !m.activity) return m;
-            return { ...m, activity: m.activity.map((it) =>
-                (it.kind === 'trade' && it.proposal_id === pid) ? { ...it, ...updates } : it) };
+  const onModelChange = useCallback((key) => {
+    setModel(key);
+    localStorage.setItem('copilot_model', key);
+  }, []);
+
+  const setModePersisted = useCallback((nextMode) => {
+    setMode(nextMode);
+    localStorage.setItem('copilot_mode', nextMode);
+  }, []);
+
+  const toggleConfirm = useCallback(() => {
+    setConfirm((c) => {
+      localStorage.setItem('copilot_confirm', String(!c));
+      return !c;
+    });
+  }, []);
+
+  const newChat = useCallback(() => {
+    abortRef.current?.abort();
+    setLoading(false);
+    setMessages([]);
+    sessionId.current = `copilot_${Date.now()}`;
+  }, []);
+
+  const patchTradeByProposal = useCallback((pid, updates) => {
+    setMessages((prev) => prev.map((m) => {
+      if (m.role !== 'assistant' || !m.activity) return m;
+      return {
+        ...m,
+        activity: m.activity.map((it) => (it.kind === 'trade' && it.proposal_id === pid ? { ...it, ...updates } : it)),
+      };
+    }));
+    setPendingTrades((prev) => prev.map((t) => (t.id === pid ? { ...t, resolving: updates.resolving || null } : t)));
+  }, []);
+
+  const handleTradeAction = useCallback(async (pid, action) => {
+    if (!pid) return;
+    patchTradeByProposal(pid, { resolving: action });
+    try {
+      const { data } = await api.post(`/copilot/trades/${pid}/${action}`);
+      if (action === 'approve') {
+        const res = data?.item || {};
+        if (res.ok) {
+          patchTradeByProposal(pid, { resolved: 'executed', status: res.status || 'accepted', price: res.filled_avg_price, resolving: null });
+          toast.success('Order submitted', { description: 'Paper account' });
+          setTimeout(refreshDesk, 600);
+        } else {
+          patchTradeByProposal(pid, { resolving: null });
+          toast.error('Order rejected by broker', { description: res.error || 'Execution failed' });
+        }
+      } else {
+        patchTradeByProposal(pid, { resolved: 'rejected', resolving: null });
+        toast('Order cancelled');
+        setTimeout(refreshDesk, 400);
+      }
+    } catch (err) {
+      patchTradeByProposal(pid, { resolving: null });
+      toast.error('Action failed', { description: err?.response?.data?.detail || err?.message });
+    }
+  }, [patchTradeByProposal, refreshDesk]);
+
+  const patchLastAssistant = useCallback((updater) => {
+    setMessages((prev) => {
+      const n = [...prev];
+      for (let i = n.length - 1; i >= 0; i--) {
+        if (n[i].role === 'assistant') {
+          n[i] = updater({ ...n[i] });
+          break;
+        }
+      }
+      return n;
+    });
+  }, []);
+
+  const send = useCallback(async (text) => {
+    const msg = (text ?? input).trim();
+    if (!msg || loading) return;
+
+    setMessages((prev) => [
+      ...prev,
+      { id: nextId(), role: 'user', content: msg },
+      { id: nextId(), role: 'assistant', content: '', activity: [], streaming: true },
+    ]);
+    setInput('');
+    setLoading(true);
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+
+    try {
+      const authHeaders = session?.access_token
+        ? { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` }
+        : { 'Content-Type': 'application/json' };
+      const res = await fetch(`${API_BASE}/api/copilot/chat/stream`, {
+        method: 'POST',
+        headers: authHeaders,
+        credentials: 'include',
+        body: JSON.stringify({ message: msg, session_id: sessionId.current, model, confirm, mode }),
+        signal: controller.signal,
+      });
+      if (!res.ok || !res.body) throw new Error(`Request failed (${res.status})`);
+
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      const handle = (event) => {
+        if (event.type === 'thinking') {
+          patchLastAssistant((m) => ({ ...m, activity: [...m.activity, { kind: 'thinking', message: event.message }] }));
+        } else if (event.type === 'tool_call') {
+          patchLastAssistant((m) => ({
+            ...m,
+            activity: [...m.activity, { kind: 'tool', name: event.name, label: event.label, status: null, startedAt: Date.now() }],
+          }));
+        } else if (event.type === 'tool_result') {
+          patchLastAssistant((m) => {
+            const act = [...m.activity];
+            for (let i = act.length - 1; i >= 0; i--) {
+              if (act[i].kind === 'tool' && act[i].name === event.name && act[i].status == null) {
+                const elapsed = act[i].startedAt ? Math.max(1, Math.round((Date.now() - act[i].startedAt) / 1000)) : null;
+                act[i] = { ...act[i], status: 'done', ok: event.ok, summary: event.summary, elapsed };
+                break;
+              }
+            }
+            return { ...m, activity: act };
+          });
+        } else if (event.type === 'trade') {
+          patchLastAssistant((m) => ({ ...m, activity: [...m.activity, { kind: 'trade', ...event }] }));
+          refreshDesk();
+        } else if (event.type === 'compliance') {
+          patchLastAssistant((m) => ({ ...m, activity: [...m.activity, { kind: 'compliance', ...event }] }));
+        } else if (event.type === 'insight') {
+          patchLastAssistant((m) => ({ ...m, activity: [...m.activity, { kind: 'insight', ...event }] }));
+        } else if (event.type === 'token') {
+          patchLastAssistant((m) => ({ ...m, content: m.content + (event.content || '') }));
+        } else if (event.type === 'done') {
+          patchLastAssistant((m) => ({ ...m, streaming: false }));
+          setMemorySignal((s) => s + 1);
+          refreshDesk();
+          if (event.error) toast.error('Agent error', { description: event.error });
+        }
+      };
+
+      for (;;) {
+        const { value, done } = await reader.read();
+        buffer += value ? decoder.decode(value, { stream: !done }) : '';
+        const lines = buffer.split('\n');
+        buffer = done ? '' : lines.pop() || '';
+        for (const line of lines) {
+          const trimmed = line.trim();
+          if (!trimmed.startsWith('data:')) continue;
+          const raw = trimmed.slice(5).trim();
+          if (!raw) continue;
+          try {
+            handle(JSON.parse(raw));
+          } catch {
+            /* ignore malformed chunk */
+          }
+        }
+        if (done) break;
+      }
+      patchLastAssistant((m) => ({ ...m, streaming: false }));
+    } catch (err) {
+      if (err.name === 'AbortError') {
+        patchLastAssistant((m) => ({ ...m, streaming: false }));
+      } else {
+        patchLastAssistant((m) => ({
+          ...m,
+          streaming: false,
+          content: m.content || `Error: ${err.message || 'Could not reach the agent.'}`,
         }));
-    }, []);
+      }
+    } finally {
+      setLoading(false);
+      abortRef.current = null;
+    }
+  }, [input, loading, session, model, confirm, mode, patchLastAssistant, refreshDesk]);
 
-    const handleTradeAction = useCallback(async (pid, action) => {
-        if (!pid) return;
-        patchTradeByProposal(pid, { resolving: action });
-        try {
-            const { data } = await api.post(`/copilot/trades/${pid}/${action}`);
-            if (action === 'approve') {
-                const res = data?.item || {};
-                if (res.ok) {
-                    patchTradeByProposal(pid, { resolved: 'executed', status: res.status || 'accepted', price: res.filled_avg_price, resolving: null });
-                    toast.success('Trade approved & sent', { description: 'Paper account' });
-                } else {
-                    patchTradeByProposal(pid, { resolving: null });
-                    toast.error('Execution failed', { description: res.error || 'Broker rejected the order' });
-                }
-            } else {
-                patchTradeByProposal(pid, { resolved: 'rejected', resolving: null });
-                toast('Trade rejected');
-            }
-        } catch (err) {
-            patchTradeByProposal(pid, { resolving: null });
-            toast.error('Action failed', { description: err?.message });
-        }
-    }, [patchTradeByProposal]);
+  const stop = useCallback(() => {
+    abortRef.current?.abort();
+  }, []);
 
-    // Pick up a strategy handed off from the Strategy Studio.
-    useEffect(() => {
-        const handoff = sessionStorage.getItem('copilot_handoff');
-        if (handoff) {
-            setInput(`Review this strategy from the Strategy Studio and, if it's sound, size and execute the trade on my paper account:\n\n${handoff}`);
-            sessionStorage.removeItem('copilot_handoff');
-        }
-    }, []);
+  const equity = Number(account?.equity || 0);
+  const cash = Number(account?.cash || 0);
+  const buyingPower = Number(account?.buying_power || 0);
+  const dayPl = account ? equity - Number(account?.last_equity || equity) : 0;
+  const activeRoutines = useMemo(() => routines.filter((r) => r.status === 'active').length, [routines]);
 
-    const patchLastAssistant = useCallback((updater) => {
-        setMessages((prev) => {
-            const n = [...prev];
-            for (let i = n.length - 1; i >= 0; i--) {
-                if (n[i].role === 'assistant') { n[i] = updater({ ...n[i] }); break; }
-            }
-            return n;
-        });
-    }, []);
+  const renderComposer = (autoFocus = false) => (
+    <div className="rounded-xl border border-border bg-card focus-within:border-ring/60 transition-colors">
+      <textarea
+        autoFocus={autoFocus}
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' && !e.shiftKey) {
+            e.preventDefault();
+            send();
+          }
+        }}
+        rows={messages.length === 0 ? 3 : 2}
+        placeholder={mode === 'research' ? 'Ask about a ticker, sector, or risk profile…' : 'Ask to analyze or stage a paper trade…'}
+        className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+      />
+      <div className="flex items-center justify-between px-3 pb-2.5">
+        <span className="font-mono text-[11px] text-muted-foreground">
+          {mode === 'trade'
+            ? confirm ? 'Manual confirm required' : 'Auto-execute paper orders'
+            : 'Read-only research mode'}
+        </span>
+        {loading ? (
+          <button
+            type="button"
+            onClick={stop}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-border bg-muted text-foreground hover:bg-muted/80"
+            aria-label="Stop"
+          >
+            <Square className="h-3 w-3 fill-current" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => send()}
+            disabled={!input.trim()}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-primary text-primary-foreground transition-opacity hover:opacity-90 disabled:opacity-30"
+            aria-label="Send"
+          >
+            <ArrowUp className="h-4 w-4" />
+          </button>
+        )}
+      </div>
+    </div>
+  );
 
-    const send = useCallback(async (text) => {
-        const msg = (text ?? input).trim();
-        if (!msg || loading) return;
-
-        setMessages((prev) => [
-            ...prev,
-            { id: nextId(), role: 'user', content: msg },
-            { id: nextId(), role: 'assistant', content: '', activity: [], streaming: true },
-        ]);
-        setInput('');
-        setLoading(true);
-
-        const controller = new AbortController();
-        abortRef.current = controller;
-
-        try {
-            const authHeaders = session?.access_token
-                ? { 'Content-Type': 'application/json', 'Authorization': `Bearer ${session.access_token}` }
-                : { 'Content-Type': 'application/json' };
-            const res = await fetch(`${API_BASE}/api/copilot/chat/stream`, {
-                method: 'POST',
-                headers: authHeaders,
-                credentials: 'include',
-                body: JSON.stringify({ message: msg, session_id: sessionId.current, model, confirm, mode }),
-                signal: controller.signal,
-            });
-            if (!res.ok || !res.body) throw new Error(`Request failed (${res.status})`);
-
-            const reader = res.body.getReader();
-            const decoder = new TextDecoder();
-            let buffer = '';
-            let lastEventId = null;
-
-            const handle = (event) => {
-                if (event.type === 'thinking') {
-                    patchLastAssistant((m) => ({ ...m, activity: [...m.activity, { kind: 'thinking', message: event.message }] }));
-                } else if (event.type === 'tool_call') {
-                    patchLastAssistant((m) => ({
-                        ...m,
-                        activity: [...m.activity, {
-                            kind: 'tool', name: event.name, label: event.label,
-                            is_trade: event.is_trade, args: event.args, status: null,
-                            startedAt: Date.now(),
-                        }],
-                    }));
-                } else if (event.type === 'tool_result') {
-                    patchLastAssistant((m) => {
-                        const act = [...m.activity];
-                        for (let i = act.length - 1; i >= 0; i--) {
-                            if (act[i].kind === 'tool' && act[i].name === event.name && act[i].status == null) {
-                                const elapsed = act[i].startedAt ? Math.max(1, Math.round((Date.now() - act[i].startedAt) / 1000)) : null;
-                                act[i] = { ...act[i], status: 'done', ok: event.ok, summary: event.summary, elapsed };
-                                break;
-                            }
-                        }
-                        return { ...m, activity: act };
-                    });
-                } else if (event.type === 'trade') {
-                    patchLastAssistant((m) => ({ ...m, activity: [...m.activity, { kind: 'trade', ...event }] }));
-                    if (event.pending) {
-                        const what = event.action === 'cancel_all' ? 'Cancel all orders'
-                            : event.action === 'close' ? `Close ${event.symbol}`
-                                : `${event.side === 'buy' ? 'Buy' : 'Sell'} ${event.qty} ${event.symbol}`;
-                        toast('Trade staged — approve below', { description: what });
-                    } else {
-                        const verb = event.action === 'cancel_all' ? 'Cancelled all orders'
-                            : event.action === 'close' ? `Closed ${event.symbol}`
-                                : `${event.side === 'buy' ? 'Bought' : 'Sold'} ${event.qty} ${event.symbol}`;
-                        toast.success(verb, { description: `Status: ${event.status || 'submitted'} · paper account` });
-                    }
-                } else if (event.type === 'compliance') {
-                    patchLastAssistant((m) => ({ ...m, activity: [...m.activity, { kind: 'compliance', ...event }] }));
-                    if (event.decision === 'BLOCK') {
-                        toast.error('Order blocked by compliance', { description: event.summary });
-                    }
-                } else if (event.type === 'insight') {
-                    patchLastAssistant((m) => ({ ...m, activity: [...m.activity, { kind: 'insight', ...event }] }));
-                } else if (event.type === 'token') {
-                    patchLastAssistant((m) => ({ ...m, content: m.content + (event.content || '') }));
-                } else if (event.type === 'done') {
-                    patchLastAssistant((m) => ({ ...m, streaming: false }));
-                    setMemorySignal((s) => s + 1);
-                    if (event.error) toast.error('Copilot error', { description: event.error });
-                }
-            };
-
-            for (;;) {
-                const { value, done } = await reader.read();
-                buffer += value ? decoder.decode(value, { stream: !done }) : '';
-                const lines = buffer.split('\n');
-                buffer = done ? '' : lines.pop() || '';
-                for (const line of lines) {
-                    const t = line.trim();
-                    if (t.startsWith('id: ')) { lastEventId = t.slice(4); continue; }
-                    if (!t.startsWith('data: ')) continue;
-                    try { handle(JSON.parse(t.slice(6))); } catch { /* skip malformed */ }
-                }
-                if (done) break;
-            }
-            void lastEventId;
-        } catch (err) {
-            if (err.name !== 'AbortError') {
-                const errMsg = err.message || 'The copilot could not respond.';
-                patchLastAssistant((m) => ({
-                    ...m,
-                    streaming: false,
-                    content: m.content
-                        ? `${m.content}\n\n⚠ *Connection lost — response may be incomplete. ${errMsg}*`
-                        : `⚠ ${errMsg}`,
-                    streamError: errMsg,
-                    retryMessage: msg,
-                }));
-                toast.error('Copilot request failed', { description: errMsg });
-            }
-        } finally {
-            setLoading(false);
-            abortRef.current = null;
-        }
-    }, [input, loading, model, confirm, mode, patchLastAssistant, session?.access_token]);
-
-    const stop = () => { abortRef.current?.abort(); abortRef.current = null; setLoading(false); patchLastAssistant((m) => ({ ...m, streaming: false })); };
-
-    const empty = messages.length === 0;
-
-    // --- shared control cluster (confirm / model / memory) ------------------
-    const Controls = (
-        <div className="flex items-center gap-2">
+  return (
+    <div className="grid h-full min-h-0 grid-cols-1 lg:grid-cols-[260px_minmax(0,1fr)] xl:grid-cols-[260px_minmax(0,1fr)_300px] overflow-hidden">
+      {/* LEFT RAIL — Live account context & routines (Liquid Co-Invest style) */}
+      <aside className="hidden lg:flex flex-col border-r border-border bg-background min-h-0 overflow-y-auto">
+        <div className="p-4 border-b border-border space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">Paper account</span>
             <button
-                onClick={toggleMode}
-                title={mode === 'research'
-                    ? 'Research-only: trading tools are disabled this session — the agent analyzes and recommends, nothing executes.'
-                    : 'Trade mode: the agent can stage/execute paper trades (subject to the confirm toggle).'}
-                className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider transition-colors ${
-                    mode === 'research' ? 'border-sky-400/40 bg-sky-400/10 text-sky-400'
-                        : 'border-border bg-card text-muted-foreground hover:text-foreground'
-                }`}
-                data-testid="copilot-mode-toggle"
+              type="button"
+              onClick={refreshDesk}
+              className="text-muted-foreground hover:text-foreground transition-colors"
+              aria-label="Refresh account"
             >
-                {mode === 'research' ? <Brain className="h-3.5 w-3.5" /> : <Crosshair className="h-3.5 w-3.5" />}
-                {mode === 'research' ? 'Research-only' : 'Trade mode'}
+              <RefreshCw className={`h-3 w-3 ${railLoading ? 'animate-spin' : ''}`} />
             </button>
-            <button
+          </div>
+          <div>
+            <div className="font-mono text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+              {account ? fmtUsd(equity) : '—'}
+            </div>
+            {account && (
+              <div className={`mt-0.5 font-mono text-xs tabular-nums ${dayPl >= 0 ? 'text-[#1ED49F]' : 'text-[#EF5350]'}`}>
+                {fmtSignedUsd(dayPl)} today
+              </div>
+            )}
+          </div>
+          <div className="grid grid-cols-2 gap-2 pt-1 font-mono text-[11px] tabular-nums">
+            <div>
+              <div className="text-[10px] uppercase text-muted-foreground">Cash</div>
+              <div className="text-foreground">{account ? fmtUsd(cash) : '—'}</div>
+            </div>
+            <div>
+              <div className="text-[10px] uppercase text-muted-foreground">Buying pwr</div>
+              <div className="text-foreground">{account ? fmtUsd(buyingPower) : '—'}</div>
+            </div>
+          </div>
+        </div>
+
+        {/* Open positions */}
+        <div className="p-4 border-b border-border flex-1 min-h-0 overflow-y-auto">
+          <div className="flex items-center justify-between mb-2.5">
+            <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+              Positions ({positions.length})
+            </span>
+            <Link to="/portfolio" className="text-[11px] text-muted-foreground hover:text-foreground">
+              Risk →
+            </Link>
+          </div>
+          {positions.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No open positions.</p>
+          ) : (
+            <div className="space-y-1.5">
+              {positions.map((p) => {
+                const pl = Number(p.unrealized_pl || 0);
+                const plPct = p.unrealized_plpc != null ? Number(p.unrealized_plpc) * 100 : null;
+                return (
+                  <button
+                    key={p.symbol}
+                    type="button"
+                    onClick={() => send(`Analyze my ${p.symbol} position: current thesis, risk, and whether to hold, trim, or add.`)}
+                    className="w-full rounded-lg border border-transparent hover:border-border hover:bg-card px-2.5 py-2 text-left transition-colors"
+                  >
+                    <div className="flex items-center justify-between font-mono text-xs tabular-nums">
+                      <span className="font-semibold text-foreground">{p.symbol}</span>
+                      <span className={pl >= 0 ? 'text-[#1ED49F]' : 'text-[#EF5350]'}>
+                        {pl >= 0 ? '+' : ''}{plPct != null ? `${plPct.toFixed(1)}%` : fmtSignedUsd(pl)}
+                      </span>
+                    </div>
+                    <div className="mt-0.5 flex items-center justify-between font-mono text-[10px] text-muted-foreground tabular-nums">
+                      <span>{p.qty} sh</span>
+                      <span>{fmtUsd(p.market_value)}</span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Routines link */}
+        <div className="p-3">
+          <button
+            type="button"
+            onClick={onOpenRoutines}
+            className="w-full flex items-center justify-between rounded-lg border border-border bg-card px-3 py-2 text-xs text-foreground hover:bg-muted transition-colors"
+          >
+            <span className="inline-flex items-center gap-2">
+              <Clock className="h-3.5 w-3.5 text-muted-foreground" />
+              Routines
+            </span>
+            <span className="font-mono text-[11px] text-muted-foreground">
+              {activeRoutines > 0 ? `${activeRoutines} active` : 'Manage'}
+            </span>
+          </button>
+        </div>
+      </aside>
+
+      {/* CENTER — Clean Research / Trade Agent workspace */}
+      <section className="relative flex flex-col min-h-0 min-w-0 bg-background">
+        {/* Top control strip */}
+        <div className="flex items-center justify-between gap-2 border-b border-border px-4 h-12 flex-shrink-0">
+          <div className="flex items-center gap-2">
+            {/* Public-style Research / Trade mode switcher */}
+            <div className="inline-flex rounded-lg border border-border bg-muted/50 p-0.5">
+              <button
+                type="button"
+                onClick={() => setModePersisted('research')}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  mode === 'research' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                Research
+              </button>
+              <button
+                type="button"
+                onClick={() => setModePersisted('trade')}
+                className={`rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
+                  mode === 'trade' ? 'bg-background text-foreground shadow-sm' : 'text-muted-foreground hover:text-foreground'
+                }`}
+              >
+                Trade
+              </button>
+            </div>
+
+            {mode === 'trade' && (
+              <button
+                type="button"
                 onClick={toggleConfirm}
-                title={confirm ? 'Confirm before trade: every trade is staged for your one-click approval before it hits the broker.' : 'Execute automatically: the agent places paper trades without asking.'}
-                className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider transition-colors ${
-                    confirm ? 'border-primary/30 bg-primary/10 text-primary'
-                        : 'border-amber-500/40 bg-amber-500/10 text-amber-500'
+                className={`hidden sm:inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                  confirm
+                    ? 'border-[#1ED49F]/30 bg-[#1ED49F]/10 text-[#1ED49F]'
+                    : 'border-border bg-muted text-foreground'
                 }`}
-            >
-                {confirm ? <ShieldCheck className="h-3.5 w-3.5" /> : <Zap className="h-3.5 w-3.5" />}
-                {confirm ? 'Confirm trades' : 'Auto-execute'}
-            </button>
-            <div className="flex items-center gap-1.5 rounded-full border border-border bg-card py-1 pl-2.5 pr-1.5" title="Model">
-                <Cpu className="h-3.5 w-3.5 text-primary" />
-                <select
-                    value={model}
-                    onChange={(e) => onModelChange(e.target.value)}
-                    className="max-w-[150px] cursor-pointer bg-transparent pr-1 font-mono text-[11px] text-foreground outline-none"
-                >
-                    {models.length === 0 && <option value={model}>{model}</option>}
-                    {models.map((m) => (
-                        <option key={m.key} value={m.key} className="bg-popover text-popover-foreground">
-                            {m.label}{m.experimental ? ' · beta' : ''}
-                        </option>
-                    ))}
-                </select>
-            </div>
+              >
+                <ShieldCheck className="h-3 w-3" />
+                {confirm ? 'Confirm on' : 'Auto execute'}
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {messages.length > 0 && (
+              <button
+                type="button"
+                onClick={newChat}
+                className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors"
+              >
+                <Plus className="h-3.5 w-3.5" /> New
+              </button>
+            )}
             <button
-                onClick={() => setShowMemory((v) => !v)}
-                title="What the copilot remembers about you"
-                className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider transition-colors ${
-                    showMemory ? 'border-primary/30 bg-primary/10 text-primary' : 'border-border bg-card text-muted-foreground hover:text-foreground'
-                }`}
+              type="button"
+              onClick={() => setShowMemory((v) => !v)}
+              className={`inline-flex h-7 items-center gap-1 rounded-md border px-2.5 text-xs transition-colors ${
+                showMemory ? 'border-ring bg-muted text-foreground' : 'border-border text-muted-foreground hover:text-foreground'
+              }`}
             >
-                <History className="h-3.5 w-3.5" /> Memory
+              Memory
             </button>
+            <button
+              type="button"
+              onClick={() => setShowSettings((v) => !v)}
+              className={`inline-flex h-7 w-7 items-center justify-center rounded-md border transition-colors ${
+                showSettings ? 'border-ring bg-muted text-foreground' : 'border-border text-muted-foreground hover:text-foreground'
+              }`}
+              aria-label="Model settings"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
-    );
 
-    return (
-        <div className="mx-auto flex min-h-[calc(100vh-180px)] w-full max-w-3xl flex-col">
-            {/* Slim, unobtrusive control row */}
-            <div className="flex items-center justify-between gap-3 pb-3">
-                <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-[0.16em] text-muted-foreground">
-                    <span className="relative flex h-1.5 w-1.5">
-                        <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-primary/70" />
-                        <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-primary" />
-                    </span>
-                    Copilot · Autonomous · Paper
-                </div>
-                {Controls}
+        {/* Optional compact model popover row */}
+        {showSettings && (
+          <div className="flex items-center justify-between gap-3 border-b border-border bg-card/60 px-4 py-2 text-xs">
+            <span className="text-muted-foreground">Model</span>
+            <select
+              value={model}
+              onChange={(e) => onModelChange(e.target.value)}
+              className="rounded-md border border-border bg-background px-2.5 py-1 font-mono text-xs text-foreground focus:outline-none focus:border-ring"
+            >
+              {(models.length ? models : [{ key: 'gpt-4o-mini', label: 'GPT-4o mini' }]).map((m) => (
+                <option key={m.key} value={m.key}>{m.label}</option>
+              ))}
+            </select>
+          </div>
+        )}
+
+        {/* Memory drawer */}
+        {showMemory && (
+          <div className="border-b border-border bg-card/50 px-4 py-3">
+            <CopilotMemory refreshSignal={memorySignal} onClose={() => setShowMemory(false)} />
+          </div>
+        )}
+
+        {/* Messages or calm empty landing state */}
+        {messages.length === 0 ? (
+          <div
+            className="flex-1 flex flex-col items-center justify-center px-5 py-8 overflow-y-auto"
+            style={{
+              backgroundImage: 'radial-gradient(ellipse 65% 45% at 50% 0%, rgba(100,116,139,0.12), transparent 70%)',
+            }}
+          >
+            <div className="w-full max-w-2xl space-y-6">
+              <div>
+                <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight leading-tight text-foreground">
+                  Ask the market.{' '}
+                  <span className="text-muted-foreground">Act with approval.</span>
+                </h1>
+                <p className="mt-2 text-sm text-muted-foreground">
+                  Pull live prices, quant signals, filings, and portfolio risk — every paper order waits for your confirm.
+                </p>
+              </div>
+
+              {renderComposer(true)}
+
+              <div className="divide-y divide-border rounded-xl border border-border bg-card/50">
+                {STARTERS.map((s) => (
+                  <button
+                    key={s}
+                    type="button"
+                    onClick={() => send(s)}
+                    className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left text-sm text-foreground/90 hover:bg-muted/50 transition-colors"
+                  >
+                    <span className="truncate">{s}</span>
+                    <ArrowUpRight className="h-3.5 w-3.5 text-muted-foreground flex-shrink-0" />
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div ref={scrollRef} className="flex-1 overflow-y-auto px-4 py-6 md:px-6">
+              <div className="mx-auto max-w-2xl space-y-6">
+                {messages.map((m) => (
+                  <div key={m.id}>
+                    {m.role === 'user' ? (
+                      <div className="flex justify-end">
+                        <div className="max-w-[85%] rounded-2xl rounded-tr-sm bg-muted px-4 py-2.5 text-sm text-foreground">
+                          {m.content}
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        <ToolTrace items={m.activity || []} streaming={m.streaming} />
+
+                        {/* Structured inline cards */}
+                        {(m.activity || []).filter((a) => a.kind === 'insight').map((it, idx) => (
+                          <InsightCard key={`ins-${idx}`} item={it} />
+                        ))}
+                        {(m.activity || []).filter((a) => a.kind === 'compliance').map((it, idx) => (
+                          <ComplianceCard key={`cmp-${idx}`} item={it} />
+                        ))}
+                        {(m.activity || []).filter((a) => a.kind === 'trade').map((t, idx) => (
+                          <ConfirmationCard key={`tr-${idx}`} trade={t} onAction={handleTradeAction} />
+                        ))}
+
+                        {m.content && (
+                          <div className="markdown-content text-sm leading-relaxed text-foreground/95">
+                            <RichMarkdown>{m.content}</RichMarkdown>
+                          </div>
+                        )}
+
+                        {m.streaming && !m.content && (
+                          <div className="h-4 w-24 rounded skeleton-shimmer" />
+                        )}
+
+                        {!m.streaming && m.content && (
+                          <LogThesisButton message={m} />
+                        )}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
 
-            {showMemory && (
-                <div className="mb-3 rounded-2xl border border-border bg-card p-4 shadow-sm animate-in fade-in slide-in-from-top-1 duration-200">
-                    <CopilotMemory refreshSignal={memorySignal} />
-                </div>
-            )}
+            <div className="border-t border-border bg-background px-4 py-3 md:px-6 flex-shrink-0">
+              <div className="mx-auto max-w-2xl">
+                {renderComposer(false)}
+              </div>
+            </div>
+          </>
+        )}
+      </section>
 
-            {empty ? (
-                /* ---------------- Landing ---------------- */
-                <div className="flex flex-1 flex-col items-center justify-center px-2 py-8 text-center">
-                    <AgentAvatar size="lg" />
-                    <h1 className="mt-5 text-2xl font-semibold tracking-tight text-foreground md:text-3xl">
-                        Describe a trade idea, ask a question, get help
-                    </h1>
-                    <p className="mt-2 max-w-xl text-sm leading-relaxed text-muted-foreground">
-                        I research the market, score conviction, size to risk, backtest the idea, clear
-                        compliance, and execute paper trades — showing every step I take.
-                    </p>
-
-                    <div className="mt-6 w-full max-w-2xl">
-                        <Composer input={input} setInput={setInput} onSend={() => send()} onStop={stop} loading={loading} onCommand={send} autoFocus />
-                        <div className={`mx-auto mt-2 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-[11px] ${
-                            confirm ? 'border-primary/25 bg-primary/[0.06] text-primary' : 'border-amber-500/35 bg-amber-500/[0.06] text-amber-500'
-                        }`}>
-                            {confirm ? <ShieldCheck className="h-3 w-3" /> : <Zap className="h-3 w-3" />}
-                            {confirm ? 'Confirm-before-trade is on — nothing executes without your approval.'
-                                : 'Auto-execute is on — paper trades place without asking.'}
-                        </div>
-                    </div>
-
-                    <div className="mt-7 grid w-full max-w-3xl gap-3 sm:grid-cols-3">
-                        {HERO_CARDS.map(({ icon: Icon, title, sub, prompt }) => (
-                            <button key={title} onClick={() => send(prompt)}
-                                className="group flex flex-col items-start rounded-2xl border border-border bg-card p-4 text-left shadow-sm transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:shadow-md">
-                                <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/20 transition-colors group-hover:bg-primary/20">
-                                    <Icon className="h-5 w-5" />
-                                </span>
-                                <span className="mt-3 text-sm font-semibold text-foreground">{title}</span>
-                                <span className="mt-1 text-xs leading-snug text-muted-foreground">{sub}</span>
-                            </button>
-                        ))}
-                    </div>
-
-                    <div className="mt-4 flex flex-wrap justify-center gap-1.5">
-                        {SUGGESTIONS.map((text) => (
-                            <button key={text} onClick={() => send(text)}
-                                className="rounded-full border border-border bg-card px-3 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground">
-                                {text}
-                            </button>
-                        ))}
-                    </div>
-                </div>
-            ) : (
-                /* ---------------- Conversation ---------------- */
-                <>
-                    <div ref={scrollRef} className="flex-1 space-y-6 overflow-y-auto px-1 py-2 scroll-smooth">
-                        {messages.map((m) => (
-                            m.role === 'user' ? (
-                                <div key={m.id} className="flex justify-end animate-in fade-in slide-in-from-right-2 duration-300">
-                                    <div className="max-w-[85%] rounded-2xl rounded-br-md border border-border bg-muted px-4 py-2.5 text-sm text-foreground">
-                                        {m.content}
-                                    </div>
-                                </div>
-                            ) : (
-                                <div key={m.id} className="flex gap-3 animate-in fade-in slide-in-from-bottom-1 duration-300">
-                                    <AgentAvatar />
-                                    <div className="min-w-0 flex-1 pt-0.5">
-                                        <ActivityTimeline items={m.activity} onTradeAction={handleTradeAction} />
-                                        {m.content ? (
-                                            <>
-                                                <RichMarkdown>{m.content}</RichMarkdown>
-                                                {!m.streaming && <LogThesisButton message={m} />}
-                                            </>
-                                        ) : m.streaming && !m.activity?.length ? (
-                                            <div className="flex items-center gap-2 font-mono text-xs text-muted-foreground">
-                                                <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" /> thinking…
-                                            </div>
-                                        ) : null}
-                                        {m.streamError && m.retryMessage && (
-                                            <button
-                                                onClick={() => send(m.retryMessage)}
-                                                disabled={loading}
-                                                className="mt-2 flex items-center gap-1.5 rounded-lg border border-amber-500/30 bg-amber-500/[0.07] px-3 py-1.5 font-mono text-xs text-amber-500 transition-colors hover:border-amber-500/50 hover:bg-amber-500/[0.12] disabled:opacity-40"
-                                            >
-                                                <Loader2 className="h-3 w-3" /> Retry last message
-                                            </button>
-                                        )}
-                                    </div>
-                                </div>
-                            )
-                        ))}
-                    </div>
-
-                    {/* Docked floating composer */}
-                    <div className="sticky bottom-0 mt-2 bg-gradient-to-t from-background via-background to-transparent pb-1 pt-3">
-                        <div className="mb-2 flex flex-wrap gap-1.5">
-                            {SUGGESTIONS.slice(0, 3).map((text) => (
-                                <button key={text} onClick={() => send(text)} disabled={loading}
-                                    className="rounded-full border border-border bg-card px-2.5 py-1 text-[11px] text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground disabled:opacity-40">
-                                    {text.length > 40 ? text.slice(0, 38) + '…' : text}
-                                </button>
-                            ))}
-                        </div>
-                        <Composer input={input} setInput={setInput} onSend={() => send()} onStop={stop} loading={loading} onCommand={send} placeholder="Reply… or / for commands" />
-                        <p className="mt-2 text-center text-[11px] text-muted-foreground/70">
-                            AI can make mistakes. Paper trading — educational, not investment advice.
-                        </p>
-                    </div>
-                </>
-            )}
+      {/* RIGHT RAIL — Pending confirmations & recent fills */}
+      <aside className="hidden xl:flex flex-col border-l border-border bg-background min-h-0 overflow-y-auto">
+        <div className="p-4 border-b border-border space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+              Pending approval
+            </span>
+            <span className="font-mono text-[10px] text-muted-foreground">{pendingTrades.length}</span>
+          </div>
+          {pendingTrades.length === 0 ? (
+            <p className="text-xs text-muted-foreground">No orders waiting on review.</p>
+          ) : (
+            <div className="space-y-2.5">
+              {pendingTrades.map((t) => (
+                <ConfirmationCard
+                  key={t.id}
+                  compact
+                  trade={{ pending: true, proposal_id: t.id, ...(t.preview || {}) }}
+                  onAction={handleTradeAction}
+                />
+              ))}
+            </div>
+          )}
         </div>
-    );
+
+        <div className="p-4 flex-1 min-h-0 overflow-y-auto">
+          <div className="flex items-center justify-between mb-2.5">
+            <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+              Recent activity
+            </span>
+            <Link to="/ledger" className="text-[11px] text-muted-foreground hover:text-foreground">
+              Ledger →
+            </Link>
+          </div>
+          {recentTrades.length === 0 ? (
+            <p className="text-xs text-muted-foreground">Executed paper trades appear here.</p>
+          ) : (
+            <div className="space-y-2">
+              {recentTrades.map((t, idx) => {
+                const isBuy = (t.side || '').toLowerCase() === 'buy';
+                return (
+                  <div key={t.id || idx} className="flex items-center justify-between rounded-lg border border-border/70 bg-card/50 px-2.5 py-2 text-xs font-mono">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      {isBuy ? (
+                        <ArrowUpRight className="h-3.5 w-3.5 text-[#1ED49F] flex-shrink-0" />
+                      ) : (
+                        <ArrowDownRight className="h-3.5 w-3.5 text-[#EF5350] flex-shrink-0" />
+                      )}
+                      <span className="text-foreground font-medium truncate">
+                        {t.qty} {t.symbol}
+                      </span>
+                    </div>
+                    <span className="text-[10px] uppercase text-muted-foreground">
+                      {t.status || 'done'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </aside>
+    </div>
+  );
 }

@@ -64,7 +64,7 @@ function policyClass(source) {
   const palette = {
     filing: 'border-emerald-400/20 bg-emerald-400/10 text-emerald-200',
     news: 'border-cyan-400/20 bg-cyan-400/10 text-cyan-200',
-    macro: 'border-amber-400/20 bg-amber-400/10 text-amber-200',
+    macro: 'border-slate-400/20 bg-slate-400/10 text-slate-400',
     price_action: 'border-violet-400/20 bg-violet-400/10 text-violet-200',
     mirofish: 'border-pink-400/20 bg-pink-400/10 text-pink-200',
   };
@@ -300,7 +300,7 @@ export default function ThesisWorkspace() {
           <>
             <Card className="thesis-panel overflow-hidden rounded-[32px] border-white/10">
               <CardContent className="relative p-6 md:p-8">
-                <div className="absolute inset-y-0 right-0 hidden w-1/2 bg-[radial-gradient(circle_at_top_right,rgba(146,152,166,0.16),transparent_36%),radial-gradient(circle_at_bottom_right,rgba(227,184,95,0.1),transparent_32%)] lg:block" />
+                <div className="absolute inset-y-0 right-0 hidden w-1/2 bg-[radial-gradient(circle_at_top_right,rgba(146,152,166,0.16),transparent_36%),radial-gradient(circle_at_bottom_right,rgba(148, 163, 184, 0.1),transparent_32%)] lg:block" />
                 <div className="relative grid gap-6 lg:grid-cols-[1.3fr_0.7fr]">
                   <div className="space-y-5">
                     <div className="flex flex-wrap items-center gap-2">
@@ -336,7 +336,7 @@ export default function ThesisWorkspace() {
                         <div className="mt-3 space-y-2">
                           {(thesis?.invalidation_conditions || []).length ? (
                             thesis.invalidation_conditions.map((condition, index) => (
-                              <div key={`${condition}-${index}`} className="rounded-2xl border border-amber-400/15 bg-amber-400/10 px-3 py-2 text-sm text-amber-100">
+                              <div key={`${condition}-${index}`} className="rounded-2xl border border-slate-400/15 bg-slate-400/10 px-3 py-2 text-sm text-slate-400">
                                 {condition}
                               </div>
                             ))
@@ -409,7 +409,7 @@ export default function ThesisWorkspace() {
                       </div>
                       <div className="rounded-[24px] border border-white/10 bg-white/5 p-5">
                         <div className="flex items-center gap-2 text-foreground">
-                          <ClipboardList className="h-4 w-4 text-amber-200" />
+                          <ClipboardList className="h-4 w-4 text-slate-400" />
                           <span className="font-medium">Current invalidation</span>
                         </div>
                         <div className="mt-3 space-y-2">

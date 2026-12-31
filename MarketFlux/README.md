@@ -1,60 +1,29 @@
-# MarketFlux
+# MarketFlux (App Workspace)
 
-MarketFlux is an AI-native investment research platform with market dashboards, thesis workflows, Strategy Studio, and a conversational paper-trading Copilot.
+See the repository root [README.md](../README.md) for the full architecture, feature overview, MCP setup, and environment guide.
 
-## Architecture
-
-```text
-React CRA frontend (:3000)
-        |
-        | HTTP / SSE / Supabase session
-        v
-FastAPI backend (:8000)
-        |
-        +-- Supabase Auth + Postgres + pgvector
-        +-- Alpaca paper trading
-        +-- Gemini / OpenRouter / NVIDIA model providers
-        +-- Market data, RSS, yfinance
-```
-
-Supabase is the primary auth and durable data layer. Some Mongo-backed compatibility paths remain in the backend while older features are migrated, but Mongo is not the default local development database.
-
-## Local Setup
+## Quick Commands
 
 ```bash
+# Backend (:8000) — always use MarketFlux/backend/venv
 cd backend
 ./venv/bin/python -m uvicorn server:app --reload --host 127.0.0.1 --port 8000
-```
 
-```bash
+# Frontend (:3000) — npm + craco.config.dev.js
 cd frontend
 BROWSER=none HOST=127.0.0.1 PORT=3000 REACT_APP_BACKEND_URL=http://localhost:8000 npx craco start --config craco.config.dev.js
+
+# Local MCP Server (stdio)
+cd backend
+MARKETFLUX_MCP_SCOPES=read,propose ./venv/bin/python mcp_server.py --stdio
 ```
 
-Open `http://localhost:3000`.
+## Backend Subsystems
 
-## Environment Variables
-
-Backend:
-
-- `ALLOWED_ORIGINS`: usually `http://localhost:3000`
-- `SUPABASE_URL`
-- `SUPABASE_ANON_KEY`
-- `SUPABASE_SERVICE_KEY`
-- `SUPABASE_DB_URL` or `MARKETFLUX_VNEXT_DATABASE_URL` or `FUNDOS_DATABASE_URL`
-- `GEMINI_API_KEY`
-- `OPENROUTER_API_KEY` or `NVIDIA_NIM_API_KEY`
-- `APCA_API_KEY_ID`
-- `APCA_API_SECRET_KEY`
-
-Frontend:
-
-- `REACT_APP_BACKEND_URL=http://localhost:8000`
-- `REACT_APP_SUPABASE_URL`
-- `REACT_APP_SUPABASE_ANON_KEY`
-
-## vNext Quant Research OS
-
-- `backend/vnext/` contains quant research engines and `/api/vnext/*` routes (theses, policies, paper-trades) consumed by the main `frontend/` app.
-- `backend/sql/vnext_pgvector_schema.sql` contains Supabase/Postgres schema.
-- `docker-compose.vnext.yml` is for optional local Postgres/Redis infrastructure.
+- `server.py` — FastAPI entrypoint mounting all routers (`api`, `vnext`, `adapter`, `fundos`, `alpaca`, `pilot`, `backtest`, `copilot`, `ledger`, `filings`, `mcp`).
+- `conviction_ledger.py` / `ledger_router.py` — Supabase Postgres Conviction Ledger with concurrent SPY-benchmarked nightly grading (`sql/ledger_schema.sql`).
+- `compliance_engine.py` — Pure, deterministic pre-trade risk chokepoint (Reg-T, PDT, concentration, wash-sale, notional cap).
+- `mcp_server.py` / `mcp_keys.py` — Built-in MCP server (`2025-03-26`, HTTP + stdio) with SHA-256 scoped keys and hard notional/expiry/revocation caps (`sql/mcp_keys_schema.sql`).
+- `vnext/alpaca_client.py` / `vnext/alpaca_router.py` — Thread-safe Alpaca clients, TTL price/account/position caches, full broker-mode tenant isolation, TOCTOU-safe sub-account creation.
+- `backtest/` — Fast record-array DSL backtest engine, walk-forward, and Monte Carlo runner.
+- `evals/` — Golden-query Copilot evaluation harness.

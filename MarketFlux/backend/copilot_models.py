@@ -12,7 +12,7 @@ import os
 from dataclasses import dataclass
 from typing import List, Optional
 
-DEFAULT_KEY = "gemini-2.5-flash"
+DEFAULT_KEY = "gpt-4o-mini"
 
 
 @dataclass(frozen=True)
@@ -25,16 +25,14 @@ class ModelSpec:
     experimental: bool = False  # tool-calling not yet confirmed on this provider
 
 
-# Order = display order. First Gemini entry is the default.
+# Order = display order. Default is GPT-4o mini (fast, reliable tool-calling).
+# Removed EOL/deprecated IDs (claude-3-haiku 404, nemotron-70b 410).
 CATALOG: List[ModelSpec] = [
-    ModelSpec("gemini-2.5-flash", "Gemini 2.5 Flash", "gemini", "gemini-2.5-flash", "Fast · default"),
-    ModelSpec("gemini-2.5-pro", "Gemini 2.5 Pro", "gemini", "gemini-2.5-pro", "Deeper reasoning"),
-    ModelSpec("gpt-4o", "GPT-4o", "openrouter", "openai/gpt-4o", "OpenAI flagship"),
-    ModelSpec("gpt-4o-mini", "GPT-4o mini", "openrouter", "openai/gpt-4o-mini", "Cheap & fast"),
-    ModelSpec("claude-3-haiku", "Claude 3 Haiku", "openrouter", "anthropic/claude-3-haiku", "Anthropic"),
+    ModelSpec("gpt-4o-mini", "GPT-4o mini", "openrouter", "openai/gpt-4o-mini", "Fast · default"),
     ModelSpec("qwen-2.5-72b", "Qwen 2.5 72B", "openrouter", "qwen/qwen-2.5-72b-instruct", "Strong reasoning"),
-    ModelSpec("deepseek-chat", "DeepSeek V3", "openrouter", "deepseek/deepseek-chat", "Reasoning/financials", experimental=True),
-    ModelSpec("nemotron-70b", "Nemotron 70B", "nim", "nvidia/llama-3.1-nemotron-70b-instruct", "NVIDIA", experimental=True),
+    ModelSpec("claude-haiku-4.5", "Claude Haiku 4.5", "openrouter", "anthropic/claude-haiku-4.5", "Anthropic"),
+    ModelSpec("gemini-2.5-flash", "Gemini 2.5 Flash", "gemini", "gemini-2.5-flash", "Google Gemini"),
+    ModelSpec("gemini-2.5-pro", "Gemini 2.5 Pro", "gemini", "gemini-2.5-pro", "Deeper reasoning"),
 ]
 
 

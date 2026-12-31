@@ -14,8 +14,8 @@ import api from '@/lib/api';
 function riskColor(label) {
   if (!label) return '#9298A6';
   if (label.includes('LOW')) return '#3FB950';
-  if (label.includes('MODERATE')) return '#F0A500';
-  return '#F85149';
+  if (label.includes('MODERATE')) return '#64748B';
+  return '#EF5350';
 }
 
 function pct(val, d = 2) {
@@ -35,8 +35,8 @@ function CorrelationMatrix({ matrix, tickers }) {
   function corrColor(v) {
     if (v === null || v === undefined) return 'transparent';
     // -1 → red, 0 → dark, +1 → green
-    if (v >= 0.7) return '#F8514920';
-    if (v >= 0.4) return '#F0A50020';
+    if (v >= 0.7) return '#EF535020';
+    if (v >= 0.4) return '#64748B20';
     if (v <= -0.4) return '#3FB95020';
     return '#1a1a1a';
   }
@@ -67,8 +67,8 @@ function CorrelationMatrix({ matrix, tickers }) {
         </tbody>
       </table>
       <p className="font-mono text-[9px] text-muted-foreground/40 mt-1">
-        <span className="text-[#F85149]">■</span> High correlation (hidden risk) &nbsp;
-        <span className="text-[#3FB950]">■</span> Negative correlation (hedge)
+        <span className="text-loss">■</span> High correlation (hidden risk) &nbsp;
+        <span className="text-gain">■</span> Negative correlation (hedge)
       </p>
     </div>
   );
@@ -90,7 +90,7 @@ function StressTestChart({ stressTests }) {
           <div key={s.scenario} className="group">
             <div className="flex items-center justify-between mb-0.5">
               <span className="font-mono text-[10px] text-foreground/80">{s.scenario}</span>
-              <span className={`font-mono text-[10px] font-bold ${isPosChange ? 'text-[#3FB950]' : 'text-[#F85149]'}`}>
+              <span className={`font-mono text-[10px] font-bold ${isPosChange ? 'text-gain' : 'text-loss'}`}>
                 {isPosChange ? '+' : ''}{s.portfolio_pct_change}%
               </span>
             </div>
@@ -103,7 +103,7 @@ function StressTestChart({ stressTests }) {
                     width: `${barWidth}%`,
                     right: isPosChange ? undefined : `50%`,
                     left: isPosChange ? '50%' : undefined,
-                    background: isPosChange ? '#3FB950' : '#F85149',
+                    background: isPosChange ? '#3FB950' : '#EF5350',
                   }}
                 />
                 <div className="absolute top-0 h-full w-px bg-border/60 left-1/2" />
@@ -121,9 +121,9 @@ function StressTestChart({ stressTests }) {
 function FactorExposure({ factors }) {
   if (!factors) return null;
   const items = [
-    { key: 'growth', label: 'Growth', color: '#9298A6' },
-    { key: 'value', label: 'Value', color: '#F0A500' },
-    { key: 'quality', label: 'Quality', color: '#E3B85F' },
+    { key: 'growth', label: 'Growth', color: 'hsl(var(--secondary))' },
+    { key: 'value', label: 'Value', color: '#64748B' },
+    { key: 'quality', label: 'Quality', color: '#E2E8F0' },
   ];
 
   return (
@@ -182,11 +182,11 @@ function HoldingsRiskTable({ holdings }) {
               <tr key={h.ticker} className="border-b border-border/10 hover:bg-muted/5">
                 <td className="font-mono text-xs font-bold text-foreground py-2 px-1">{h.ticker}</td>
                 <td className="font-mono text-[10px] text-right text-muted-foreground px-1">{pct(h.weight * 100, 1)}</td>
-                <td className={`font-mono text-[10px] text-right px-1 font-bold ${h.pnl_pct >= 0 ? 'text-[#3FB950]' : 'text-[#F85149]'}`}>
+                <td className={`font-mono text-[10px] text-right px-1 font-bold ${h.pnl_pct >= 0 ? 'text-gain' : 'text-loss'}`}>
                   {h.pnl_pct >= 0 ? '+' : ''}{pct(h.pnl_pct)}
                 </td>
                 <td className="font-mono text-[10px] text-right text-foreground/80 px-1">{fmt(h.beta)}</td>
-                <td className="font-mono text-[10px] text-right text-[#F85149] px-1">
+                <td className="font-mono text-[10px] text-right text-loss px-1">
                   {h.risk_sizing ? `-${h.risk_sizing.stop_loss_pct}%` : '--'}
                 </td>
                 <td className="text-right px-1">
@@ -315,7 +315,7 @@ export default function RiskConsole({ embedded = false }) {
 
   const result = portfolioResult;
   const portBeta = result?.portfolio_beta;
-  const betaColor = portBeta == null ? '#9298A6' : portBeta > 1.3 ? '#F85149' : portBeta > 0.9 ? '#F0A500' : '#3FB950';
+  const betaColor = portBeta == null ? '#9298A6' : portBeta > 1.3 ? '#EF5350' : portBeta > 0.9 ? '#64748B' : '#3FB950';
 
   const content = (
     <>
@@ -325,7 +325,7 @@ export default function RiskConsole({ embedded = false }) {
           <Shield className="w-5 h-5" style={{ color: '#FF4444' }} />
           <div>
             <h1 className="font-mono text-xl font-bold tracking-tight text-foreground">
-              Risk <span style={{ color: '#FF4444', textShadow: '0 0 10px rgba(255,68,68,0.35)' }}>Console</span>
+              Risk <span className="text-muted-foreground">Analytics</span>
             </h1>
             <p className="font-mono text-[11px] text-muted-foreground">
               Beta · Correlation Matrix · Stress Tests · Position Sizing
@@ -340,7 +340,7 @@ export default function RiskConsole({ embedded = false }) {
             size="sm"
             className="h-8 px-3 text-[11px] font-mono uppercase tracking-wider gap-1.5 transition-all"
             style={{
-              border: '1px solid rgba(255,255,255,0.08)',
+              border: '1px solid hsl(var(--border))',
               color: loading ? '#FF4444' : 'rgba(255,255,255,0.4)',
             }}
           >
@@ -371,8 +371,8 @@ export default function RiskConsole({ embedded = false }) {
           className="p-3 rounded-lg flex items-center gap-2"
           style={{ border: '1px solid rgba(255,68,68,0.25)', background: 'rgba(255,68,68,0.07)' }}
         >
-          <AlertTriangle className="w-4 h-4 text-[#FF4444] flex-shrink-0" />
-          <p className="font-mono text-xs text-[#FF4444]">{error}</p>
+          <AlertTriangle className="w-4 h-4 text-loss flex-shrink-0" />
+          <p className="font-mono text-xs text-loss">{error}</p>
         </div>
       )}
 
@@ -416,9 +416,9 @@ export default function RiskConsole({ embedded = false }) {
                     )}
 
                     {result.concentration_warning && (
-                      <div className="flex items-center gap-2 p-2 border border-[#F0A500]/20 bg-[#F0A500]/5 mb-4">
-                        <AlertTriangle className="w-3.5 h-3.5 text-[#F0A500] flex-shrink-0" />
-                        <p className="font-mono text-[10px] text-[#F0A500]">{result.concentration_warning}</p>
+                      <div className="flex items-center gap-2 p-2 border border-[#64748B]/20 bg-[#64748B]/5 mb-4">
+                        <AlertTriangle className="w-3.5 h-3.5 text-[#64748B] flex-shrink-0" />
+                        <p className="font-mono text-[10px] text-[#64748B]">{result.concentration_warning}</p>
                       </div>
                     )}
 
@@ -434,7 +434,7 @@ export default function RiskConsole({ embedded = false }) {
             <Card className="border-border/50 bg-card">
               <CardHeader className="pb-2 border-b border-border/30">
                 <CardTitle className="font-mono text-xs uppercase tracking-wider text-foreground flex items-center gap-2">
-                  <AlertTriangle className="w-3.5 h-3.5 text-[#F0A500]" /> Stress Test Scenarios
+                  <AlertTriangle className="w-3.5 h-3.5 text-[#64748B]" /> Stress Test Scenarios
                 </CardTitle>
               </CardHeader>
               <CardContent className="pt-3">
@@ -491,13 +491,13 @@ export default function RiskConsole({ embedded = false }) {
                     <div key={sector}>
                       <div className="flex justify-between mb-0.5">
                         <span className="font-mono text-[10px] text-foreground/80">{sector}</span>
-                        <span className={`font-mono text-[10px] font-bold ${weightPct > 40 ? 'text-[#F85149]' : weightPct > 25 ? 'text-[#F0A500]' : 'text-[#3FB950]'}`}>{weightPct}%</span>
+                        <span className={`font-mono text-[10px] font-bold ${weightPct > 40 ? 'text-loss' : weightPct > 25 ? 'text-[#64748B]' : 'text-gain'}`}>{weightPct}%</span>
                       </div>
                       <div className="w-full bg-muted/20 h-1">
                         <div className="h-full transition-all duration-500"
                           style={{
                             width: `${weightPct}%`,
-                            background: weightPct > 40 ? '#F85149' : weightPct > 25 ? '#F0A500' : '#3FB950',
+                            background: weightPct > 40 ? '#EF5350' : weightPct > 25 ? '#64748B' : '#3FB950',
                           }} />
                       </div>
                     </div>
