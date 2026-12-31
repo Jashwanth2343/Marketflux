@@ -104,7 +104,8 @@ async def main() -> int:
     if args.case:
         cases = [c for c in cases if c["id"] == args.case]
         if not cases:
-            print(f"no case named {args.case!r}"); return 2
+            print(f"no case named {args.case!r}")
+            return 2
     elif args.smoke:
         cases = [c for c in cases if c.get("smoke")]
 

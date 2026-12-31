@@ -19,7 +19,7 @@ from datetime import datetime, timezone, timedelta
 import bcrypt
 import jwt
 import httpx
-from fastapi.responses import StreamingResponse, JSONResponse
+from fastapi.responses import StreamingResponse
 from database import initialize_indexes
 from cache import cache_get as redis_cache_get, cache_set as redis_cache_set
 from rate_limit import limiter

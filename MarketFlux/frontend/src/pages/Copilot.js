@@ -1,12 +1,11 @@
 import { lazy, Suspense } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Tabs, TabsContent } from '@/components/ui/tabs';
+import { useDemoMode } from '@/lib/demoMode';
 
 const CopilotAgent = lazy(() => import('@/components/copilot/CopilotAgent'));
 const StandingAgents = lazy(() => import('@/components/copilot/StandingAgents'));
-const PilotAutopilot = lazy(() => import('@/components/pilot/PilotAutopilot'));
 const AccountSummary = lazy(() => import('@/components/copilot/AccountSummary'));
-const OrderTicket = lazy(() => import('@/components/copilot/OrderTicket'));
 
 function LoadingState() {
   return (
@@ -21,11 +20,14 @@ export default function Copilot() {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawTab = searchParams.get('tab') || 'copilot';
   // Retire 'studio' and map 'proposals' -> 'routines' cleanly
-  const activeTab = (rawTab === 'proposals' || rawTab === 'routines')
+  const requestedTab = (rawTab === 'proposals' || rawTab === 'routines')
     ? 'routines'
     : rawTab === 'portfolio'
       ? 'portfolio'
       : 'copilot';
+
+  // Standing agents are disabled in the public demo.
+  const activeTab = demoMode && requestedTab === 'routines' ? 'copilot' : requestedTab;
 
   const setTab = (value) => {
     setSearchParams(

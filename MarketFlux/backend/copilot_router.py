@@ -12,7 +12,6 @@ import logging
 import os
 import time
 import uuid
-from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, List, Optional
 
 from fastapi import APIRouter, HTTPException, Request
@@ -186,8 +185,6 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
         # fans out to many model calls, so the cap is on turns, not tokens.
         daily_cap = copilot_daily_turn_cap()
         if daily_cap > 0:
-            from datetime import datetime, timezone
-            midnight = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
             try:
                 import copilot_store
                 turns_today = await copilot_store.count_turns_today(db, user_id)
@@ -363,23 +360,6 @@ def build_copilot_router(db, get_current_user: Callable[[Request], Any]) -> APIR
         import copilot_standing
         user_id = await _resolve_user_id_required(request)
         return await copilot_standing.run_now(db, user_id, agent_id)
-
-    @router.get("/trades/pending")
-    async def copilot_pending_trades_list(request: Request):
-        """Staged (unapproved, unexpired) trade proposals for the current user.
-
-        Contract: {"trades": [...]} — each item is the staged proposal doc
-        (id, tool, args, preview, status, created_at). Proposals expire 1h
-        after creation; expired ones are omitted here.
-        """
-        import copilot_trades
-        user_id = await _resolve_user_id_required(request)
-        cutoff = datetime.now(timezone.utc) - timedelta(hours=1)
-        rows = await db[copilot_trades.COLLECTION].find(
-            {"user_id": user_id, "status": "pending", "created_at": {"$gte": cutoff}},
-            {"_id": 0},
-        ).sort("created_at", -1).to_list(100)
-        return {"trades": rows}
 
     @router.get("/trades")
     async def copilot_trades(request: Request, limit: int = 25):

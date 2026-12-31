@@ -13,7 +13,7 @@ from __future__ import annotations
 import logging
 import os
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 
 import compliance_engine
 from trading_halt import HALT_MESSAGE, is_trading_halted
