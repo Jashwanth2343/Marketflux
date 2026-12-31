@@ -6,10 +6,19 @@ Provides endpoints for orders, positions, portfolio history, and asset lookup.
 from __future__ import annotations
 
 import asyncio
+import logging
+import time
+import uuid
 from typing import Any, Callable, Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
+
+from trading_halt import HALT_MESSAGE, is_trading_halted
+
+from copilot_trading_tools import _mandatory_compliance_gate
+
+logger = logging.getLogger(__name__)
 
 from .alpaca_client import (
     cancel_all_orders,
@@ -82,15 +91,57 @@ def build_alpaca_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
     _broker_account_locks: dict[str, asyncio.Lock] = {}
 
     async def _get_or_create_broker_account(user: dict) -> str:
-        """Broker mode only: get or create a per-user sub-account (TOCTOU-safe)."""
-        user_id = user["user_id"]
-        lock = _broker_account_locks.setdefault(user_id, asyncio.Lock())
-        async with lock:
-            user_doc = await db.users.find_one({"user_id": user_id}, {"_id": 0})
-            account_id = (user_doc or {}).get("alpaca_account_id")
-            if account_id:
-                return account_id
+        """Broker mode only: get or create a per-user sub-account.
 
+        Creation is guarded by an atomic ``find_one_and_update`` claim so two
+        concurrent requests for the same user cannot create duplicate
+        sub-accounts (the old find-one -> create -> upsert had a TOCTOU race).
+        A claim left stale for >120s (e.g. a crashed request) may be stolen.
+        """
+        from pymongo import ReturnDocument
+
+        user_id = user["user_id"]
+
+        async def _current_account_id() -> Optional[str]:
+            doc = await db.users.find_one({"user_id": user_id}, {"_id": 0, "alpaca_account_id": 1})
+            return (doc or {}).get("alpaca_account_id")
+
+        account_id = await _current_account_id()
+        if account_id:
+            return account_id
+
+        # Ensure the user doc exists (atomic upsert on the unique user_id).
+        await db.users.update_one(
+            {"user_id": user_id}, {"$setOnInsert": {"user_id": user_id}}, upsert=True
+        )
+
+        # Atomically claim the creation slot: exactly one concurrent requester
+        # wins; losers wait for the winner to finish.
+        claim_token = uuid.uuid4().hex
+        now = time.time()
+        claimed = await db.users.find_one_and_update(
+            {
+                "user_id": user_id,
+                "alpaca_account_id": {"$exists": False},
+                "$or": [
+                    {"alpaca_account_creating": {"$exists": False}},
+                    {"alpaca_account_creating_at": {"$lt": now - 120}},
+                ],
+            },
+            {"$set": {"alpaca_account_creating": claim_token, "alpaca_account_creating_at": now}},
+            return_document=ReturnDocument.AFTER,
+        )
+        if claimed is None or claimed.get("alpaca_account_creating") != claim_token:
+            # Lost the race — poll for the winner's result instead of
+            # creating a second sub-account.
+            for _ in range(20):
+                await asyncio.sleep(0.5)
+                account_id = await _current_account_id()
+                if account_id:
+                    return account_id
+            raise HTTPException(503, "Sub-account creation in progress by another request; retry shortly.")
+
+        try:
             given_name = user.get("name", "Paper").split()[0] if user.get("name") else "Paper"
             family_name = (
                 user.get("name", "Trader").split()[-1]
@@ -110,11 +161,24 @@ def build_alpaca_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
 
             account_id = result["account_id"]
             await db.users.update_one(
-                {"user_id": user_id},
-                {"$set": {"alpaca_account_id": account_id}},
-                upsert=True,
+                {"user_id": user_id, "alpaca_account_creating": claim_token},
+                {
+                    "$set": {"alpaca_account_id": account_id},
+                    "$unset": {"alpaca_account_creating": "", "alpaca_account_creating_at": ""},
+                },
             )
             return account_id
+        finally:
+            # Release the claim if we failed before recording the account id,
+            # so a retry isn't stuck behind our own stale claim.
+            await db.users.update_one(
+                {
+                    "user_id": user_id,
+                    "alpaca_account_creating": claim_token,
+                    "alpaca_account_id": {"$exists": False},
+                },
+                {"$unset": {"alpaca_account_creating": "", "alpaca_account_creating_at": ""}},
+            )
 
     # ------------------------------------------------------------------
     # Health / config check
@@ -154,10 +218,50 @@ def build_alpaca_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
     @router.post("/orders")
     async def alpaca_submit_order(request: Request, payload: AlpacaOrderRequest):
         _require_configured()
+        if is_trading_halted():
+            raise HTTPException(403, HALT_MESSAGE)
         user = await require_user(request)
 
+        # Mandatory compliance chokepoint (fail-closed): the manual order
+        # ticket goes through the same pre-trade checks as the copilot tool.
+        # In broker mode the checks run against the caller's sub-account.
+        gate_account = None
+        gate_positions = None
+        broker_account_id = None
         if is_broker_mode():
-            account_id = await _get_or_create_broker_account(user)
+            broker_account_id = await _get_or_create_broker_account(user)
+            raw_acct = await asyncio.to_thread(broker_get_account, broker_account_id) or {}
+            raw_pos = await asyncio.to_thread(broker_get_positions, broker_account_id) or []
+            gate_account = {
+                "equity": raw_acct.get("equity"),
+                "cash": raw_acct.get("cash"),
+                "buying_power": raw_acct.get("buying_power"),
+            }
+            gate_positions = [
+                {
+                    "symbol": p.get("symbol"),
+                    "qty": p.get("qty"),
+                    "market_value": p.get("market_value"),
+                    "unrealized_pl": p.get("unrealized_pl"),
+                    "avg_entry_price": p.get("avg_entry_price"),
+                }
+                for p in raw_pos
+            ]
+        gate_err = _mandatory_compliance_gate(
+            symbol=payload.symbol,
+            side=payload.side,
+            quantity=payload.qty,
+            order_type=payload.order_type,
+            limit_price=payload.limit_price or 0.0,
+            est_price=payload.limit_price or 0.0,
+            account=gate_account,
+            positions=gate_positions,
+        )
+        if gate_err:
+            raise HTTPException(403, gate_err.get("error", "Blocked by compliance."))
+
+        if is_broker_mode():
+            account_id = broker_account_id
             if payload.order_type == "limit":
                 if payload.limit_price is None or payload.limit_price <= 0:
                     raise HTTPException(422, "limit_price is required for limit orders.")
@@ -220,6 +324,8 @@ def build_alpaca_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
         _require_configured()
         user = await require_user(request)
         if is_broker_mode():
+            # Scoped to the caller's sub-account: users can never see
+            # another user's orders (previously used the shared account).
             account_id = await _get_or_create_broker_account(user)
             order = await asyncio.to_thread(broker_get_order, account_id, order_id)
         else:
@@ -231,6 +337,8 @@ def build_alpaca_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
     @router.delete("/orders/{order_id}")
     async def alpaca_cancel_order(order_id: str, request: Request):
         _require_configured()
+        if is_trading_halted():
+            raise HTTPException(403, HALT_MESSAGE)
         user = await require_user(request)
         if is_broker_mode():
             account_id = await _get_or_create_broker_account(user)
@@ -244,8 +352,12 @@ def build_alpaca_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
     @router.delete("/orders")
     async def alpaca_cancel_all_orders(request: Request):
         _require_configured()
+        if is_trading_halted():
+            raise HTTPException(403, HALT_MESSAGE)
         user = await require_user(request)
         if is_broker_mode():
+            # Scoped to the caller's sub-account (previously cancelled ALL
+            # users' orders via the shared account).
             account_id = await _get_or_create_broker_account(user)
             results = await asyncio.to_thread(broker_cancel_all_orders, account_id)
         else:
@@ -270,6 +382,8 @@ def build_alpaca_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
     @router.post("/positions/close")
     async def alpaca_close_position(request: Request, payload: AlpacaClosePositionRequest):
         _require_configured()
+        if is_trading_halted():
+            raise HTTPException(403, HALT_MESSAGE)
         user = await require_user(request)
         if is_broker_mode():
             account_id = await _get_or_create_broker_account(user)
@@ -283,8 +397,12 @@ def build_alpaca_router(db, get_current_user: Callable[[Request], Any]) -> APIRo
     @router.post("/positions/liquidate")
     async def alpaca_liquidate_all(request: Request):
         _require_configured()
+        if is_trading_halted():
+            raise HTTPException(403, HALT_MESSAGE)
         user = await require_user(request)
         if is_broker_mode():
+            # Scoped to the caller's sub-account (previously liquidated the
+            # shared account, closing every user's positions).
             account_id = await _get_or_create_broker_account(user)
             results = await asyncio.to_thread(broker_close_all_positions, account_id)
         else:

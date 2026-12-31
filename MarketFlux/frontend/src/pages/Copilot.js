@@ -4,7 +4,9 @@ import { Tabs, TabsContent } from '@/components/ui/tabs';
 
 const CopilotAgent = lazy(() => import('@/components/copilot/CopilotAgent'));
 const StandingAgents = lazy(() => import('@/components/copilot/StandingAgents'));
+const PilotAutopilot = lazy(() => import('@/components/pilot/PilotAutopilot'));
 const AccountSummary = lazy(() => import('@/components/copilot/AccountSummary'));
+const OrderTicket = lazy(() => import('@/components/copilot/OrderTicket'));
 
 function LoadingState() {
   return (

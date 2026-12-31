@@ -14,6 +14,15 @@ import StockDetail from "@/pages/StockDetail";
 import Auth from "@/pages/Auth";
 import Ledger from "@/pages/Ledger";
 import { Toaster } from "@/components/ui/sonner";
+import { Sparkles } from "lucide-react";
+
+function RouteFallback() {
+  return (
+    <div className="flex h-64 items-center justify-center">
+      <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/10 border-b-primary" />
+    </div>
+  );
+}
 
 class ErrorBoundary extends React.Component {
   constructor(props) {
@@ -46,6 +55,36 @@ class ErrorBoundary extends React.Component {
             </button>
           </div>
         </div>
+      );
+    }
+    return this.props.children;
+  }
+}
+
+class ChatErrorBoundary extends React.Component {
+  constructor(props) {
+    super(props);
+    this.state = { hasError: false };
+  }
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  componentDidCatch() {
+    this.props.onError?.();
+  }
+  render() {
+    if (this.state.hasError) {
+      return (
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="fixed bottom-6 right-6 z-[999] flex items-center gap-2 px-5 py-3.5 rounded-full shadow-lg font-semibold text-sm"
+          style={{ background: 'var(--mf-accent)', color: 'var(--mf-accent-fg)' }}
+          title="Flux AI failed to load — click to reload"
+        >
+          <Sparkles className="w-5 h-5" />
+          <span className="hidden sm:inline">Reload Flux AI</span>
+        </button>
       );
     }
     return this.props.children;
