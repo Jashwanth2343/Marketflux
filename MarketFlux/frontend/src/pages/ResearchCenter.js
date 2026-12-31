@@ -34,7 +34,7 @@ function signalBgColor(label) {
 
 function ScoreBar({ score }) {
   const pct = ((score + 100) / 200) * 100;
-  const color = score >= 25 ? '#4ADE80' : score >= -25 ? '#9298A6' : '#F85149';
+  const color = score >= 25 ? '#1ED49F' : score >= -25 ? '#9298A6' : '#EF5350';
   return (
     <div className="w-full bg-muted/20 h-1.5 rounded-none mt-1">
       <div className="h-full transition-all duration-500" style={{ width: `${pct}%`, background: color }} />
@@ -45,7 +45,7 @@ function ScoreBar({ score }) {
 function CategoryScore({ label, data }) {
   if (!data) return null;
   const score = data.score || 0;
-  const color = score >= 25 ? '#4ADE80' : score >= -25 ? '#9298A6' : '#F85149';
+  const color = score >= 25 ? '#1ED49F' : score >= -25 ? '#9298A6' : '#EF5350';
   return (
     <div className="flex items-center justify-between py-1.5 border-b border-border/20">
       <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">{label}</span>
@@ -65,9 +65,9 @@ function renderMarkdown(text) {
     .replace(/\\(#{1,6}\s)/g, '$1')
     .replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>')
     .replace(/\*(.*?)\*/g, '<em>$1</em>')
-    .replace(/^### (.*$)/gm, '<h3 style="font-size:0.85rem;font-weight:700;margin:0.75rem 0 0.35rem;color:#E3B85F;font-family:monospace;">$1</h3>')
+    .replace(/^### (.*$)/gm, '<h3 style="font-size:0.85rem;font-weight:700;margin:0.75rem 0 0.35rem;color:#E2E8F0;font-family:monospace;">$1</h3>')
     .replace(/^## (.*$)/gm, '<h2 style="font-size:0.95rem;font-weight:800;margin:1rem 0 0.5rem;color:#9298A6;font-family:monospace;">$1</h2>')
-    .replace(/^# (.*$)/gm, '<h1 style="font-size:1.1rem;font-weight:800;margin:1rem 0 0.5rem;color:#E3B85F;font-family:monospace;">$1</h1>')
+    .replace(/^# (.*$)/gm, '<h1 style="font-size:1.1rem;font-weight:800;margin:1rem 0 0.5rem;color:#E2E8F0;font-family:monospace;">$1</h1>')
     .replace(/^\- (.*$)/gm, '<li style="margin-left:1rem;margin-bottom:0.15rem;">$1</li>')
     .replace(/`([^`]+)`/g, '<code style="background:#1a1a1a;padding:0.1rem 0.25rem;font-family:monospace;font-size:0.8rem;">$1</code>')
     .replace(/\|(.+)\|/g, (match) => {
@@ -158,7 +158,13 @@ function ResearchMemoPanel({ ticker }) {
     setError(null);
 
     try {
-      const response = await fetch(`${API_BASE}/api/research/memo/${ticker}/stream`, { credentials: 'include' });
+      const { supabase } = await import('@/lib/supabase');
+      const token = supabase ? (await supabase.auth.getSession()).data?.session?.access_token : null;
+      const headers = token ? { Authorization: `Bearer ${token}` } : {};
+      const response = await fetch(`${API_BASE}/api/research/memo/${ticker}/stream`, {
+        credentials: 'include',
+        headers,
+      });
       if (!response.ok) {
         const errData = await response.json().catch(() => ({}));
         setError(errData.detail || 'Failed to start memo stream');
@@ -210,12 +216,11 @@ function ResearchMemoPanel({ ticker }) {
     <div>
       {!streaming && !memoText && !done && (
         <div className="text-center py-8">
-          <Brain className="w-10 h-10 text-primary mx-auto mb-3 opacity-60" />
-          <p className="font-mono text-sm text-muted-foreground mb-4">
-            Generate a Goldman Sachs-style research note using 5 specialist AI agents running in parallel.
+          <p className="text-sm text-muted-foreground mb-4">
+            Run 5 specialist research analysts in parallel and synthesize a structured memo.
           </p>
-          <Button onClick={startStream} className="font-mono text-xs uppercase tracking-wider bg-primary text-black hover:bg-primary/80">
-            <Zap className="w-3.5 h-3.5 mr-2" /> Generate Research Memo
+          <Button onClick={startStream} className="rounded-full px-5 text-xs font-medium">
+            Generate Research Memo
           </Button>
         </div>
       )}
@@ -356,13 +361,13 @@ function IdeasFeed() {
 
       {anomalies.length > 0 && (
         <div>
-          <p className="font-mono text-[10px] text-[#F0A500] uppercase tracking-wider mb-2">⚡ Market Anomalies</p>
+          <p className="font-mono text-[10px] text-[#64748B] uppercase tracking-wider mb-2">⚡ Market Anomalies</p>
           <div className="space-y-1.5">
             {anomalies.slice(0, 6).map(a => (
               <button
                 key={a.ticker}
                 onClick={() => navigate(`/stock/${a.ticker}`)}
-                className="w-full text-left p-2 border border-[#F0A500]/20 hover:border-[#F0A500]/40 bg-[#F0A500]/5 hover:bg-[#F0A500]/10 transition-colors"
+                className="w-full text-left p-2 border border-[#64748B]/20 hover:border-[#64748B]/40 bg-[#64748B]/5 hover:bg-[#64748B]/10 transition-colors"
               >
                 <div className="flex items-center justify-between mb-0.5">
                   <span className="font-mono text-xs font-bold">{a.ticker}</span>
@@ -372,7 +377,7 @@ function IdeasFeed() {
                 </div>
                 <div className="flex flex-wrap gap-1">
                   {a.anomalies.map((an, i) => (
-                    <span key={i} className="font-mono text-[9px] text-[#F0A500] bg-[#F0A500]/10 px-1.5 py-0.5">{an}</span>
+                    <span key={i} className="font-mono text-[9px] text-[#64748B] bg-[#64748B]/10 px-1.5 py-0.5">{an}</span>
                   ))}
                 </div>
               </button>
@@ -536,7 +541,7 @@ export default function ResearchCenter({ embedded = false }) {
       {/* Header */}
       <div className="mb-6">
         <div className="flex items-center gap-3 mb-2">
-          <Brain className="w-7 h-7 text-primary" />
+          <BarChart3 className="w-6 h-6 text-foreground" />
           <div>
             <h1 className="font-mono text-xl font-black tracking-tight text-foreground uppercase">
               Research Center
@@ -644,15 +649,15 @@ export default function ResearchCenter({ embedded = false }) {
           <Card className="border-border/50 bg-card">
             <CardHeader className="pb-2 border-b border-border/30">
               <CardTitle className="font-mono text-xs uppercase tracking-wider text-foreground flex items-center gap-2">
-                <Zap className="w-3.5 h-3.5 text-primary" /> Quick Actions
+                <Activity className="w-3.5 h-3.5 text-foreground" /> Quick Actions
               </CardTitle>
             </CardHeader>
             <CardContent className="pt-3 space-y-1.5">
               {[
                 { label: 'Macro Dashboard', path: '/intelligence?tab=macro', icon: Activity, color: 'hsl(var(--secondary))' },
-                { label: 'Risk Console', path: '/portfolio?tab=risk', icon: Shield, color: '#F0A500' },
-                { label: 'AI Screener', path: '/intelligence?tab=screener', icon: Search, color: '#E3B85F' },
-                { label: 'News Feed', path: '/intelligence?tab=news', icon: Star, color: '#F0A500' },
+                { label: 'Risk Console', path: '/portfolio?tab=risk', icon: Shield, color: '#64748B' },
+                { label: 'AI Screener', path: '/intelligence?tab=screener', icon: Search, color: '#E2E8F0' },
+                { label: 'News Feed', path: '/intelligence?tab=news', icon: Star, color: '#64748B' },
               ].map(({ label, path, icon: Icon, color }) => (
                 <button
                   key={path}

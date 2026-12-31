@@ -1,12 +1,11 @@
 import { useEffect, useState, useCallback } from 'react';
 import { useSearchParams, useNavigate } from 'react-router-dom';
-import { Brain, X, Keyboard } from 'lucide-react';
+import { BarChart3, X, Keyboard } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import NewsFeed from '@/pages/NewsFeed';
 import AIScreener from '@/pages/AIScreener';
 import ResearchCenter from '@/pages/ResearchCenter';
 import MacroDashboard from '@/pages/MacroDashboard';
-import Theses from '@/pages/Theses';
 import { FUNCTIONS, TAB_VALUES, functionByTab } from '@/components/intelligence/functions';
 import TerminalStatusBar from '@/components/intelligence/TerminalStatusBar';
 import CommandLine from '@/components/intelligence/CommandLine';
@@ -19,7 +18,6 @@ const PAGES = {
   news: NewsFeed,
   screener: AIScreener,
   macro: MacroDashboard,
-  theses: Theses,
 };
 
 function HelpOverlay({ onClose }) {
@@ -135,11 +133,11 @@ export default function Intelligence() {
     <div className="min-h-screen bg-background p-4 md:p-6">
       <header className="mb-4">
         <h1 className="text-2xl font-bold font-mono tracking-tight text-foreground flex items-center gap-3">
-          <Brain className="w-7 h-7 text-primary" />
+          <BarChart3 className="w-6 h-6 text-foreground" />
           Intelligence Terminal
         </h1>
         <p className="text-sm text-muted-foreground mt-1 font-mono">
-          Command-driven market intelligence — research, news, screening, macro &amp; theses, AI-native.
+          Quant signals, news, screening, and macro regime in one view.
         </p>
       </header>
 

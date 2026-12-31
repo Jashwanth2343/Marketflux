@@ -25,14 +25,16 @@ const PRESET_PROMPTS = [
 
 function toneForConfidence(confidence) {
   if (confidence >= 72) return 'border-primary/20 bg-primary/10 text-primary';
-  if (confidence >= 58) return 'border-amber-400/20 bg-amber-400/10 text-amber-300';
+  if (confidence >= 58) return 'border-slate-400/20 bg-slate-400/10 text-slate-400';
   return 'border-rose-400/20 bg-rose-400/10 text-rose-300';
 }
 
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import ReactMarkdown from 'react-markdown';
+import { useAuth } from '@/contexts/AuthContext';
 
 export default function StrategyTerminal({ embedded = false }) {
+  const { session } = useAuth();
   const navigate = useNavigate();
   const [prompt, setPrompt] = useState(PRESET_PROMPTS[0]);
   const [mode, setMode] = useState('swing');
@@ -86,8 +88,12 @@ export default function StrategyTerminal({ embedded = false }) {
     try {
       setLoading(true);
       setError(null);
+      const headers = session?.access_token
+        ? { Authorization: `Bearer ${session.access_token}` }
+        : {};
       const res = await fetch(`${API_BASE}/api/fundos/strategies/${id}`, {
         credentials: 'include',
+        headers,
       });
       if (!res.ok) throw new Error("Failed to load historical strategy.");
       const data = await res.json();
@@ -128,11 +134,13 @@ export default function StrategyTerminal({ embedded = false }) {
     abortRef.current = controller;
 
     try {
+      const headers = {
+        'Content-Type': 'application/json',
+        ...(session?.access_token ? { Authorization: `Bearer ${session.access_token}` } : {}),
+      };
       const response = await fetch(`${API_BASE}/api/fundos/terminal/sessions`, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
+        headers,
         credentials: 'include',
         body: JSON.stringify({
           prompt,

@@ -7,7 +7,7 @@ import api from '@/lib/api';
 
 const SENTIMENT_OPTIONS = [
   { value: '', label: 'All' },
-  { value: 'bullish', label: '▲ Bullish', color: '#4ADE80', bg: 'rgba(34,197,94,0.08)', border: 'rgba(34,197,94,0.25)' },
+  { value: 'bullish', label: '▲ Bullish', color: '#1ED49F', bg: 'rgba(34,197,94,0.08)', border: 'rgba(34,197,94,0.25)' },
   { value: 'bearish', label: '▼ Bearish', color: '#FF4444', bg: 'rgba(255,68,68,0.08)', border: 'rgba(255,68,68,0.25)' },
   { value: 'neutral', label: '◆ Neutral', color: 'hsl(var(--secondary))', bg: 'rgba(146,152,166,0.08)', border: 'rgba(146,152,166,0.25)' },
 ];
@@ -156,7 +156,7 @@ export default function NewsFeed({ embedded = false }) {
           disabled={refreshing}
           className="text-[11px] font-mono uppercase tracking-wider gap-1.5 h-8 px-3 transition-all"
           style={{
-            color: refreshing ? '#E3B85F' : 'rgba(255,255,255,0.4)',
+            color: refreshing ? '#E2E8F0' : 'rgba(255,255,255,0.4)',
             border: '1px solid',
             borderColor: refreshing ? 'hsl(var(--primary) / 0.3)' : 'hsl(var(--muted) / 0.5)',
             background: refreshing ? 'hsl(var(--primary) / 0.05)' : 'transparent',
@@ -250,9 +250,9 @@ export default function NewsFeed({ embedded = false }) {
             onClick={() => setWatchlistOnly(!watchlistOnly)}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-mono font-semibold tracking-wide transition-all duration-150"
             style={watchlistOnly ? {
-              color: '#E3B85F', background: 'hsl(var(--primary) / 0.08)',
-              border: '1px solid rgba(227,184,95,0.25)',
-              boxShadow: '0 0 8px rgba(227,184,95,0.1)',
+              color: '#E2E8F0', background: 'hsl(var(--primary) / 0.08)',
+              border: '1px solid rgba(148, 163, 184, 0.25)',
+              boxShadow: '0 0 8px rgba(148, 163, 184, 0.1)',
             } : {
               color: 'rgba(255,255,255,0.35)',
               background: 'hsl(var(--muted) / 0.35)',

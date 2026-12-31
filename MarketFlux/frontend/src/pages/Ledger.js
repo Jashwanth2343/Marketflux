@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BookMarked, Loader2, RefreshCw, Plus, X, TrendingUp, TrendingDown,
-  CircleDot, CheckCircle2, Ban, Plane,
+  CircleDot, CheckCircle2, Ban, Terminal,
 } from 'lucide-react';
 
 import { Button } from '@/components/ui/button';
@@ -64,7 +64,7 @@ function StatusBadge({ status }) {
 
 function StatCard({ label, value, sub, accent }) {
   return (
-    <Card className="overflow-hidden" style={accent ? { borderTop: '3px solid #E3B85F' } : undefined}>
+    <Card className="overflow-hidden" style={accent ? { borderTop: '3px solid #E2E8F0' } : undefined}>
       <CardContent className="p-4 flex flex-col gap-1">
         <div className="text-[10px] font-mono uppercase tracking-wider text-muted-foreground">{label}</div>
         <div className="text-2xl font-mono tabular-nums font-semibold">{value}</div>
@@ -113,7 +113,7 @@ function NewThesisForm({ onCreated, onCancel }) {
   const inputCls = 'w-full bg-card border border-border rounded px-2.5 py-1.5 text-sm font-mono focus:outline-none focus:border-primary/60';
 
   return (
-    <Card className="overflow-hidden" style={{ borderTop: '3px solid #E3B85F' }}>
+    <Card className="overflow-hidden" style={{ borderTop: '3px solid #E2E8F0' }}>
       <CardContent className="p-4">
         <form onSubmit={submit} className="flex flex-col gap-3">
           <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
@@ -279,7 +279,7 @@ export default function Ledger() {
           <div className="flex items-center gap-2">
             <Link to="/copilot">
               <Button size="sm" variant="outline" className="gap-1 font-mono text-xs uppercase tracking-wider">
-                <Plane className="w-3 h-3" /> Copilot
+                <Terminal className="w-3 h-3" /> Agent
               </Button>
             </Link>
             <Button size="sm" variant="outline" onClick={fetchAll} disabled={loading}

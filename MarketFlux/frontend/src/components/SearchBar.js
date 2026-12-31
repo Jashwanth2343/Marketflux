@@ -1,8 +1,8 @@
 import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
-  Search, Command, ArrowRight, Zap, MessageCircle, LayoutDashboard, Brain,
-  Newspaper, Filter, Globe, BookMarked, FlaskConical, Briefcase, Plane, Loader2,
+  Search, Command, ArrowRight, Activity, MessageCircle, LayoutDashboard, BarChart3,
+  Newspaper, Filter, Globe, BookMarked, FlaskConical, Briefcase, Terminal, Loader2,
   TrendingUp, TrendingDown,
 } from 'lucide-react';
 import api from '@/lib/api';
@@ -12,15 +12,15 @@ import { cn } from '@/lib/utils';
    with a grounded AI read; `ask <anything>` hands off to the copilot;
    anything else fuzzy-matches navigation. */
 const NAV_COMMANDS = [
-  { key: 'dashboard', label: 'Dashboard', to: '/', icon: LayoutDashboard },
-  { key: 'research', label: 'Research Center', to: '/intelligence?tab=research', icon: Brain },
+  { key: 'dashboard', label: 'Markets', to: '/', icon: LayoutDashboard },
+  { key: 'research', label: 'Research Signals', to: '/intelligence?tab=research', icon: BarChart3 },
   { key: 'news', label: 'News Feed', to: '/intelligence?tab=news', icon: Newspaper },
-  { key: 'screener', label: 'AI Screener', to: '/intelligence?tab=screener', icon: Filter },
-  { key: 'macro', label: 'Macro Dashboard', to: '/intelligence?tab=macro', icon: Globe },
-  { key: 'copilot', label: 'Trading Copilot', to: '/copilot', icon: Plane },
-  { key: 'ledger', label: 'Conviction Ledger', to: '/ledger', icon: BookMarked },
-  { key: 'backtest', label: 'Backtest Lab', to: '/backtest', icon: FlaskConical },
-  { key: 'portfolio', label: 'Portfolio & Risk', to: '/portfolio', icon: Briefcase },
+  { key: 'screener', label: 'Screener', to: '/intelligence?tab=screener', icon: Filter },
+  { key: 'macro', label: 'Macro', to: '/intelligence?tab=macro', icon: Globe },
+  { key: 'copilot', label: 'Agent Desk', to: '/copilot', icon: Terminal },
+  { key: 'ledger', label: 'Ledger', to: '/ledger', icon: BookMarked },
+  { key: 'backtest', label: 'Backtest', to: '/backtest', icon: FlaskConical },
+  { key: 'portfolio', label: 'Portfolio', to: '/portfolio', icon: Briefcase },
 ];
 
 const WHY_RE = /^(?:why|\?)\s+([A-Za-z.^-]{1,10})$/i;
@@ -246,7 +246,7 @@ export default function SearchBar({ variant = 'default', className = '' }) {
             if (item.kind === 'why') {
               return (
                 <button key="why" onClick={() => activate(item)} className={itemBase(idx)} data-testid="cmd-why">
-                  <Zap className="w-4 h-4 text-primary flex-shrink-0" />
+                  <Activity className="w-4 h-4 text-foreground flex-shrink-0" />
                   <span className="text-sm font-mono text-foreground">
                     Why is <span className="text-primary font-bold">{item.ticker}</span> moving? <span className="text-muted-foreground">— AI read, with sources</span>
                   </span>

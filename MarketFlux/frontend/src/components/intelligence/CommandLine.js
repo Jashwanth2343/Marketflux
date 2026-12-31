@@ -1,6 +1,6 @@
 import { useState, useRef, useMemo, useCallback, useEffect } from 'react';
 import {
-  ChevronRight, Zap, MessageCircle, Search, CornerDownLeft, HelpCircle, Filter,
+  ChevronRight, Activity, MessageCircle, Search, CornerDownLeft, HelpCircle, Filter,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import { FUNCTIONS, findFunction } from './functions';
@@ -43,7 +43,7 @@ function parseIntent(raw) {
 function intentPreview(intent) {
   switch (intent.type) {
     case 'help': return { icon: HelpCircle, run: 'Show command help', tone: 'muted' };
-    case 'read': return { icon: Zap, run: <>AI tape-read <b className="text-primary">{intent.ticker}</b> — grounded, with sources</>, tone: 'primary' };
+    case 'read': return { icon: Activity, run: <>Tape read <b className="text-foreground">{intent.ticker}</b> — grounded, with sources</>, tone: 'primary' };
     case 'ask': return { icon: MessageCircle, run: <>Ask the copilot: <span className="text-primary">“{intent.text}”</span></>, tone: 'primary' };
     case 'function': return { icon: intent.fn.icon, run: <>Open <b className="text-primary">{intent.fn.label}</b> — {intent.fn.desc}</>, tone: 'primary' };
     case 'ticker': return { icon: Search, run: <>Focus <b className="text-primary">{intent.ticker}</b> + AI tape-read</>, tone: 'primary' };

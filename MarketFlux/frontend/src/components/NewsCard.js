@@ -1,10 +1,10 @@
 import { ExternalLink, Clock } from 'lucide-react';
 
 const SENTIMENT_STYLES = {
-  bullish:  { color: '#4ADE80', bg: 'rgba(34,197,94,0.08)',   border: 'rgba(34,197,94,0.2)',   label: '▲ Bullish' },
-  BULLISH:  { color: '#4ADE80', bg: 'rgba(34,197,94,0.08)',   border: 'rgba(34,197,94,0.2)',   label: '▲ Bullish' },
-  POSITIVE: { color: '#4ADE80', bg: 'rgba(34,197,94,0.08)',   border: 'rgba(34,197,94,0.2)',   label: '▲ Bullish' },
-  positive: { color: '#4ADE80', bg: 'rgba(34,197,94,0.08)',   border: 'rgba(34,197,94,0.2)',   label: '▲ Bullish' },
+  bullish:  { color: '#1ED49F', bg: 'rgba(34,197,94,0.08)',   border: 'rgba(34,197,94,0.2)',   label: '▲ Bullish' },
+  BULLISH:  { color: '#1ED49F', bg: 'rgba(34,197,94,0.08)',   border: 'rgba(34,197,94,0.2)',   label: '▲ Bullish' },
+  POSITIVE: { color: '#1ED49F', bg: 'rgba(34,197,94,0.08)',   border: 'rgba(34,197,94,0.2)',   label: '▲ Bullish' },
+  positive: { color: '#1ED49F', bg: 'rgba(34,197,94,0.08)',   border: 'rgba(34,197,94,0.2)',   label: '▲ Bullish' },
   bearish:  { color: '#FF4444', bg: 'rgba(255,51,51,0.08)',  border: 'rgba(255,51,51,0.2)',  label: '▼ Bearish' },
   BEARISH:  { color: '#FF4444', bg: 'rgba(255,51,51,0.08)',  border: 'rgba(255,51,51,0.2)',  label: '▼ Bearish' },
   NEGATIVE: { color: '#FF4444', bg: 'rgba(255,51,51,0.08)',  border: 'rgba(255,51,51,0.2)',  label: '▼ Bearish' },
@@ -73,7 +73,7 @@ export default function NewsCard({ article, compact = false }) {
             <div className="flex flex-wrap gap-1 mb-1.5">
               {article.tickers.slice(0, 3).map(t => (
                 <span key={t} className="px-1.5 py-px text-[8px] font-mono font-bold rounded"
-                  style={{ background: 'hsl(var(--primary) / 0.08)', color: '#E3B85F', border: '1px solid rgba(227,184,95,0.15)' }}>
+                  style={{ background: 'hsl(var(--primary) / 0.08)', color: '#E2E8F0', border: '1px solid rgba(148, 163, 184, 0.15)' }}>
                   {t}
                 </span>
               ))}
@@ -106,7 +106,7 @@ export default function NewsCard({ article, compact = false }) {
       onMouseEnter={e => {
         e.currentTarget.style.borderColor = 'hsl(var(--primary) / 0.2)';
         e.currentTarget.style.transform = 'translateY(-2px)';
-        e.currentTarget.style.boxShadow = '0 8px 32px rgba(0,0,0,0.3), 0 0 0 1px rgba(227,184,95,0.08)';
+        e.currentTarget.style.boxShadow = '0 8px 32px rgba(0,0,0,0.3), 0 0 0 1px rgba(148, 163, 184, 0.08)';
       }}
       onMouseLeave={e => {
         e.currentTarget.style.borderColor = 'hsl(var(--muted) / 0.5)';
@@ -133,7 +133,7 @@ export default function NewsCard({ article, compact = false }) {
           <div className="flex flex-wrap gap-1">
             {article.tickers.slice(0, 3).map(t => (
               <span key={t} className="px-1.5 py-px text-[9px] font-mono font-bold rounded"
-                style={{ background: 'hsl(var(--primary) / 0.08)', color: '#E3B85F', border: '1px solid rgba(227,184,95,0.15)' }}>
+                style={{ background: 'hsl(var(--primary) / 0.08)', color: '#E2E8F0', border: '1px solid rgba(148, 163, 184, 0.15)' }}>
                 {t}
               </span>
             ))}

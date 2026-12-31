@@ -10,17 +10,17 @@ import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContai
 const CUSTOM_STYLES = `
   .terminal-scrollbar::-webkit-scrollbar { width: 4px; }
   .terminal-scrollbar::-webkit-scrollbar-track { background: transparent; }
-  .terminal-scrollbar::-webkit-scrollbar-thumb { background: rgba(227, 184, 95, 0.3); border-radius: 4px; }
-  .terminal-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(227, 184, 95, 0.6); }
+  .terminal-scrollbar::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, 0.3); border-radius: 4px; }
+  .terminal-scrollbar::-webkit-scrollbar-thumb:hover { background: rgba(148, 163, 184, 0.6); }
   
   .terminal-pulse {
-    box-shadow: 0 0 0 0 rgba(227, 184, 95, 0.4);
+    box-shadow: 0 0 0 0 rgba(148, 163, 184, 0.4);
     animation: pulse-green 2s infinite;
   }
   @keyframes pulse-green {
-    0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(227, 184, 95, 0.8); }
-    70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(227, 184, 95, 0); }
-    100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(227, 184, 95, 0); }
+    0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(148, 163, 184, 0.8); }
+    70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(148, 163, 184, 0); }
+    100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(148, 163, 184, 0); }
   }
 
   .eq-bar { animation: eq-bounce 1.2s ease-in-out infinite; background: hsl(var(--primary)); width: 3px; border-radius: 2px; }
@@ -64,7 +64,7 @@ const CUSTOM_STYLES = `
   .fin-card-value { color: var(--color-accent); font-weight: 700; font-size: 15px; }
   .dark .fin-card-value { color: var(--color-accent); }
   .fin-impact-badge {
-    background: rgba(227, 184, 95, 0.15);
+    background: rgba(148, 163, 184, 0.15);
     color: var(--color-accent);
     font-size: 10px;
     padding: 2px 6px;
@@ -234,7 +234,7 @@ function renderMarkdown(text) {
 
   // 3. Handle Typography
   return html
-    .replace(/^### (.*$)/gm, '<h3 style="color: var(--color-accent, #E3B85F); font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; margin-top: 20px; margin-bottom: 8px;">$1</h3>')
+    .replace(/^### (.*$)/gm, '<h3 style="color: var(--color-accent, #E2E8F0); font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; margin-top: 20px; margin-bottom: 8px;">$1</h3>')
     .replace(/^## (.*$)/gm, '<h2 style="color: hsl(var(--foreground)); font-size: 15px; font-weight: 700; margin-top: 24px; margin-bottom: 10px;">$1</h2>')
     .replace(/^# (.*$)/gm, '<h1 style="color: hsl(var(--foreground)); font-size: 18px; font-weight: 800; margin-top: 28px; margin-bottom: 12px; border-bottom: 1px solid hsl(var(--border)); padding-bottom: 6px;">$1</h1>')
     .replace(/\*\*(.*?)\*\*/g, '<strong style="color: hsl(var(--foreground)); font-weight: 700;">$1</strong>')
@@ -630,7 +630,7 @@ export default function AIChatbot({ isChatOpen, setIsChatOpen, chatWidth, setCha
         <button
           data-testid="chatbot-toggle"
           onClick={() => setIsChatOpen(true)}
-          className="fixed bottom-6 right-6 z-[999] group flex items-center justify-center gap-2 px-5 py-3.5 bg-gradient-to-tr from-primary to-[#F4D078] text-primary-foreground font-semibold rounded-full shadow-lg hover:shadow-primary/30 hover:scale-105 transition-all duration-300"
+          className="fixed bottom-6 right-6 z-[999] group flex items-center justify-center gap-2 px-5 py-3.5 bg-gradient-to-tr from-primary to-[#F4F5F7] text-primary-foreground font-semibold rounded-full shadow-lg hover:shadow-primary/30 hover:scale-105 transition-all duration-300"
         >
           <TerminalSquare className="w-5 h-5 fill-black/10" />
           <span className="text-sm hidden sm:inline">Flux AI</span>
@@ -643,7 +643,7 @@ export default function AIChatbot({ isChatOpen, setIsChatOpen, chatWidth, setCha
           data-testid="chatbot-window"
           className={`fixed z-[999] flex flex-col overflow-hidden transition-transform duration-300 ease-in-out border-border ${isDesktop
             ? 'top-0 right-0 bottom-0 h-full border-l shadow-2xl'
-            : 'bottom-6 right-6 w-[380px] h-[580px] max-h-[85vh] rounded-[12px] shadow-[0_0_40px_rgba(227,184,95,0.05)] border-t border-l border-r'
+            : 'bottom-6 right-6 w-[380px] h-[580px] max-h-[85vh] rounded-[12px] shadow-[0_0_40px_rgba(148, 163, 184, 0.05)] border-t border-l border-r'
             }`}
           style={{
             width: isDesktop ? `${chatWidth}px` : '380px',
@@ -879,7 +879,7 @@ export default function AIChatbot({ isChatOpen, setIsChatOpen, chatWidth, setCha
                         }
                       }}
                       placeholder="Ask about markets, stocks, macro..."
-                      className="flex-1 w-full dark:bg-muted/40 bg-slate-100 text-foreground dark:border-border border-border focus:border-primary/50 focus:ring-0 focus:shadow-[0_0_0_2px_rgba(227,184,95,0.1)] rounded-md font-mono text-xs px-3 py-2.5 min-h-[40px] resize-none terminal-scrollbar placeholder:text-muted-foreground/50 pr-8"
+                      className="flex-1 w-full dark:bg-muted/40 bg-slate-100 text-foreground dark:border-border border-border focus:border-primary/50 focus:ring-0 focus:shadow-[0_0_0_2px_rgba(148, 163, 184, 0.1)] rounded-md font-mono text-xs px-3 py-2.5 min-h-[40px] resize-none terminal-scrollbar placeholder:text-muted-foreground/50 pr-8"
                       rows={1}
                       disabled={loading || (!aiUsage.unlimited && aiUsage.remaining <= 0)}
                     />

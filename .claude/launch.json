@@ -6,6 +6,7 @@
       "runtimeExecutable": "npx",
       "runtimeArgs": ["craco", "start"],
       "port": 3000,
+      "autoPort": false,
       "cwd": "MarketFlux/frontend"
     }
   ]

@@ -1,6 +1,6 @@
 import { useEffect, useState, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Zap, Loader2, TrendingUp, TrendingDown, X, ArrowRight, AlertTriangle } from 'lucide-react';
+import { Activity, Loader2, TrendingUp, TrendingDown, X, ArrowRight, AlertTriangle } from 'lucide-react';
 import api from '@/lib/api';
 import { cn } from '@/lib/utils';
 
@@ -46,7 +46,7 @@ export default function ReadPanel({ ticker, onClose }) {
     <div className="border border-border bg-card rounded-lg p-4" data-testid="read-panel" aria-live="polite">
       <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-2 font-mono">
-          <Zap className="w-4 h-4 text-primary" />
+          <Activity className="w-4 h-4 text-foreground" />
           <span className="font-bold text-foreground">{t}</span>
           <span className="text-[10px] uppercase tracking-widest text-muted-foreground/70">AI tape read</span>
           {status === 'done' && data?.price != null && (

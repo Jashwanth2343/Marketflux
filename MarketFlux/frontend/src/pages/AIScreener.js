@@ -159,7 +159,7 @@ export default function AIScreener({ embedded = false }) {
             <h1 className="text-xl md:text-2xl font-mono font-bold tracking-tight text-foreground">
               Market{' '}
               <span style={useAIScreener
-                ? { color: '#E3B85F', textShadow: '0 0 10px rgba(227,184,95,0.4)' }
+                ? { color: '#E2E8F0', textShadow: '0 0 10px rgba(148, 163, 184, 0.4)' }
                 : { color: 'hsl(var(--secondary))', textShadow: '0 0 10px rgba(146,152,166,0.4)' }}>
                 Screener
               </span>
@@ -192,7 +192,7 @@ export default function AIScreener({ embedded = false }) {
             onClick={() => setUseAIScreener(true)}
             className="px-3 py-2 flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider transition-all"
             style={useAIScreener ? {
-              background: 'hsl(var(--primary) / 0.1)', color: '#E3B85F',
+              background: 'hsl(var(--primary) / 0.1)', color: '#E2E8F0',
             } : {
               color: 'rgba(255,255,255,0.35)',
             }}
@@ -209,7 +209,7 @@ export default function AIScreener({ embedded = false }) {
           {/* AI disclaimer */}
           <div
             className="flex gap-3 p-3 rounded-xl"
-            style={{ background: 'hsl(var(--primary) / 0.06)', border: '1px solid rgba(227,184,95,0.2)' }}
+            style={{ background: 'hsl(var(--primary) / 0.06)', border: '1px solid rgba(148, 163, 184, 0.2)' }}
           >
             <Zap className="w-4 h-4 shrink-0 mt-0.5 text-primary" />
             <p className="text-[11px] font-mono text-primary leading-relaxed">
@@ -277,12 +277,12 @@ export default function AIScreener({ embedded = false }) {
                       className="px-2.5 py-1.5 text-[10px] font-mono rounded-full transition-all"
                       style={{
                         background: 'hsl(var(--primary) / 0.06)',
-                        border: '1px solid rgba(227,184,95,0.18)',
+                        border: '1px solid rgba(148, 163, 184, 0.18)',
                         color: 'hsl(var(--primary) / 0.7)',
                       }}
                       onMouseEnter={e => {
                         e.currentTarget.style.background = 'hsl(var(--primary) / 0.12)';
-                        e.currentTarget.style.color = '#E3B85F';
+                        e.currentTarget.style.color = '#E2E8F0';
                         e.currentTarget.style.borderColor = 'hsl(var(--primary) / 0.35)';
                       }}
                       onMouseLeave={e => {
@@ -346,8 +346,8 @@ export default function AIScreener({ embedded = false }) {
 
               {/* Suggestion */}
               {results.suggestion && (
-                <div className="bg-amber-500/10 border border-amber-500/30 p-3 mt-2">
-                  <p className="text-xs font-mono text-amber-500">{results.suggestion}</p>
+                <div className="bg-slate-400/10 border border-slate-400/30 p-3 mt-2">
+                  <p className="text-xs font-mono text-slate-400">{results.suggestion}</p>
                 </div>
               )}
 
@@ -458,7 +458,7 @@ export default function AIScreener({ embedded = false }) {
                 <div className="py-12 flex flex-col items-center gap-3 text-center">
                   <div
                     className="w-12 h-12 rounded-xl flex items-center justify-center"
-                    style={{ background: 'hsl(var(--primary) / 0.07)', border: '1px solid rgba(227,184,95,0.15)' }}
+                    style={{ background: 'hsl(var(--primary) / 0.07)', border: '1px solid rgba(148, 163, 184, 0.15)' }}
                   >
                     <Search className="w-5 h-5 text-primary" />
                   </div>

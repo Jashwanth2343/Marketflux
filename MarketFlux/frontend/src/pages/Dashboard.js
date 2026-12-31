@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
-import { TrendingUp, TrendingDown, Activity, Map, BarChart2, Plane, FlaskConical, Wallet, Bot, Brain, ArrowRight, Zap, Shield, ChevronDown, ChevronUp, CheckCircle2 } from 'lucide-react';
+import { TrendingUp, TrendingDown, Activity, Map, BarChart2, Terminal, FlaskConical, Wallet, BarChart3, ArrowRight, Shield, ChevronDown, ChevronUp, CheckCircle2 } from 'lucide-react';
 import { useAuth } from '@/contexts/AuthContext';
 
 import NewsCard from '@/components/NewsCard';
@@ -41,7 +41,7 @@ function ChangeDisplay({ change, percent, isVolatility = false }) {
 function SpeedometerGauge({ score }) {
   const normalizedScore = Math.max(0, Math.min(100, Number(score ?? 50)));
   let label = 'NEUTRAL';
-  let color = '#eab308';
+  let color = '#94A3B8';
   if (normalizedScore < 25) { label = 'EXTREME FEAR'; color = '#ef4444'; }
   else if (normalizedScore < 45) { label = 'FEAR'; color = '#f97316'; }
   else if (normalizedScore > 75) { label = 'EXTREME GREED'; color = '#22c55e'; }
@@ -57,7 +57,7 @@ function SpeedometerGauge({ score }) {
           <linearGradient id="speedGradient" x1="0%" y1="0%" x2="100%" y2="0%">
             <stop offset="0%" stopColor="#ef4444" />
             <stop offset="25%" stopColor="#f97316" />
-            <stop offset="50%" stopColor="#eab308" />
+            <stop offset="50%" stopColor="#64748B" />
             <stop offset="75%" stopColor="#84cc16" />
             <stop offset="100%" stopColor="#22c55e" />
           </linearGradient>
@@ -69,7 +69,7 @@ function SpeedometerGauge({ score }) {
           <circle cx="100" cy="100" r="4" fill="hsl(var(--primary))" />
         </g>
         <text x="20" y="115" fontSize="9" fill="#ef4444" textAnchor="middle" className="font-mono font-bold tracking-wider">FEAR</text>
-        <text x="100" y="115" fontSize="9" fill="#eab308" textAnchor="middle" className="font-mono font-bold tracking-wider">NEUTRAL</text>
+        <text x="100" y="115" fontSize="9" fill="#94A3B8" textAnchor="middle" className="font-mono font-bold tracking-wider">NEUTRAL</text>
         <text x="180" y="115" fontSize="9" fill="#22c55e" textAnchor="middle" className="font-mono font-bold tracking-wider">GREED</text>
         <text x="100" y="80" fontSize="36" fontWeight="800" fill={color} textAnchor="middle" className="font-sans drop-shadow-sm">{normalizedScore}</text>
         <text x="100" y="95" fontSize="11" fill={color} textAnchor="middle" letterSpacing="0.1em" className="font-mono font-bold">{label}</text>
@@ -110,28 +110,27 @@ function ColonnadeMotif() {
 const CAPABILITIES = [
   {
     to: '/copilot',
-    label: 'AI Trading Copilot',
-    icon: Plane,
-    desc: 'Chat with an AI agent that can research stocks, analyze your portfolio, and execute paper trades autonomously.',
-    tag: 'Most Popular',
+    label: 'Agent Desk',
+    icon: Terminal,
+    desc: 'Analyze your live paper positions, run quant checks, and confirm orders before execution.',
   },
   {
     to: '/backtest',
-    label: 'Strategy Backtester',
+    label: 'Backtest',
     icon: FlaskConical,
-    desc: 'Test trading strategies against historical data with walk-forward analysis, Monte Carlo simulations, and AI critique.',
+    desc: 'Test rule-based strategies against historical price series with walk-forward metrics.',
   },
   {
     to: '/intelligence',
-    label: 'Market Intelligence',
-    icon: Brain,
-    desc: 'Real-time news, AI-powered stock screening, macro analysis, and investment thesis builder.',
+    label: 'Research',
+    icon: BarChart3,
+    desc: 'Quant signals, sentiment-tagged news, equity screening, and macro regime data.',
   },
   {
     to: '/portfolio',
     label: 'Portfolio & Risk',
     icon: Wallet,
-    desc: 'Track positions, monitor risk exposure, and get AI-driven rebalancing suggestions.',
+    desc: 'Live Alpaca paper account, beta, 95% VaR, and factor concentration analytics.',
   },
 ];
 
@@ -272,38 +271,35 @@ export default function Dashboard() {
           <div className="relative px-5 py-6 sm:px-8 sm:py-8 lg:py-10">
             <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
               <div className="max-w-xl">
-                <h1 className="text-2xl sm:text-3xl font-bold text-foreground leading-tight mb-3">
-                  Your AI Trading Command Center
+                <h1 className="text-2xl sm:text-3xl font-semibold tracking-tight text-foreground leading-tight mb-3">
+                  Research the market.{' '}
+                  <span className="text-muted-foreground">Trade with discipline.</span>
                 </h1>
                 <p className="text-sm text-muted-foreground leading-relaxed max-w-lg">
-                  MarketFlux combines real-time market data, AI-powered analysis, and autonomous paper
-                  trading into one platform. Research stocks, backtest strategies, and let AI manage a
-                  paper portfolio — all without risking real money.
+                  Market data, quant signals, backtesting, and an approval-gated paper trading desk in one workspace.
                 </p>
                 <div className="flex items-center gap-3 mt-5">
-                  <Button asChild className="gap-2">
+                  <Button asChild className="rounded-full px-5 gap-2">
                     <Link to="/copilot">
-                      <Plane className="w-4 h-4" />
-                      Try the AI Copilot
+                      Open Agent Desk
                       <ArrowRight className="w-3.5 h-3.5" />
                     </Link>
                   </Button>
-                  <Button asChild variant="outline" className="gap-2 text-muted-foreground hover:text-foreground">
+                  <Button asChild variant="outline" className="rounded-full px-5 gap-2 text-muted-foreground hover:text-foreground">
                     <Link to="/backtest">
-                      <FlaskConical className="w-4 h-4" />
-                      Run a Backtest
+                      Run Backtest
                     </Link>
                   </Button>
                 </div>
               </div>
               <div className="flex flex-col gap-2.5 lg:min-w-[220px]">
                 {[
-                  { icon: Zap, text: 'Real-time market data & AI analysis' },
-                  { icon: Bot, text: 'Autonomous paper trading agent' },
-                  { icon: Shield, text: 'Paper-only — zero financial risk' },
+                  { icon: BarChart3, text: 'Live prices, filings & quant scores' },
+                  { icon: Terminal, text: 'Human-approved paper execution' },
+                  { icon: Shield, text: 'Conviction ledger graded vs SPY' },
                 ].map(({ icon: Icon, text }) => (
                   <div key={text} className="flex items-center gap-2.5 text-xs text-muted-foreground">
-                    <Icon className="w-3.5 h-3.5 text-primary/70 flex-shrink-0" />
+                    <Icon className="w-3.5 h-3.5 text-muted-foreground flex-shrink-0" />
                     <span>{text}</span>
                   </div>
                 ))}

@@ -77,7 +77,7 @@ function AssetPanel({ assets }) {
   const displayAssets = [
     { key: 'SP500', label: 'S&P 500', icon: '📈' },
     { key: 'DXY', label: 'DXY (Dollar)', icon: '💵' },
-    { key: 'GOLD', label: 'Gold', icon: '🥇' },
+    { key: 'GOLD', label: 'Gold', icon: 'Au' },
     { key: 'OIL_WTI', label: 'WTI Oil', icon: '🛢️' },
     { key: 'VIX', label: 'VIX', icon: '⚡' },
     { key: 'BITCOIN', label: 'Bitcoin', icon: '₿' },
@@ -152,7 +152,7 @@ function SectorTable({ sectors }) {
 // --- Economic Calendar ---
 function EconCalendar({ calendar }) {
   if (!calendar || calendar.length === 0) return null;
-  const importanceColor = { CRITICAL: '#F85149', HIGH: '#F0A500', MEDIUM: '#9298A6' };
+  const importanceColor = { CRITICAL: '#EF5350', HIGH: '#64748B', MEDIUM: '#9298A6' };
   return (
     <div className="space-y-2">
       {calendar.map((ev, i) => (
@@ -284,7 +284,7 @@ export default function MacroDashboard({ embedded = false }) {
                   <span className="font-mono text-2xl font-black text-foreground">{fear_greed.value}</span>
                   <Badge variant="outline" className="font-mono text-[10px]">{fear_greed.label}</Badge>
                 </div>
-                <div className="w-full h-2 bg-gradient-to-r from-[#F85149] via-[#F0A500] via-[#9298A6] to-[#E3B85F] rounded-none">
+                <div className="w-full h-2 bg-gradient-to-r from-[#EF5350] via-[#64748B] to-[#1ED49F] rounded-full">
                   <div className="w-3 h-3 -mt-0.5 bg-white rounded-full shadow transition-all duration-500"
                     style={{ marginLeft: `${(fear_greed.value - 3) / 97 * 100}%` }} />
                 </div>

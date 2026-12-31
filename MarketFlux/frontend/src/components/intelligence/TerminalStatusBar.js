@@ -1,5 +1,5 @@
 import { useEffect, useState, useCallback } from 'react';
-import { Activity, Zap, ExternalLink, MessageCircle, X } from 'lucide-react';
+import { Activity, ExternalLink, MessageCircle, X } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
 /* Dense, always-on terminal status strip: live ET clock, US-session state, and
@@ -75,7 +75,7 @@ export default function TerminalStatusBar({ focused, onRead, onDetail, onAsk, on
           <span className="text-muted-foreground/70 uppercase tracking-wide hidden md:inline">Focus</span>
           <span className="font-bold text-foreground bg-primary/10 border border-primary/30 rounded px-2 py-0.5">{focused}</span>
           <button onClick={action(onRead)} className="flex items-center gap-1 px-1.5 py-0.5 rounded text-primary hover:bg-primary/10 transition-colors" title="AI tape read" data-testid="focus-read">
-            <Zap className="w-3 h-3" />READ
+            <Activity className="w-3 h-3" />READ
           </button>
           <button onClick={action(onDetail)} className="flex items-center gap-1 px-1.5 py-0.5 rounded text-muted-foreground hover:text-foreground hover:bg-muted/60 transition-colors" title="Open security detail" data-testid="focus-detail">
             <ExternalLink className="w-3 h-3" />DETAIL

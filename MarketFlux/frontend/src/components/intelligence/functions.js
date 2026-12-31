@@ -1,13 +1,11 @@
-import { Brain, Newspaper, Filter, Globe, BookOpenText } from 'lucide-react';
+import { BarChart3, Newspaper, Filter, Globe } from 'lucide-react';
 
-/* Single source of truth for the Intelligence terminal's functions. Each has a
-   Bloomberg-style code, the tab it maps to, a numeric hotkey, and command aliases. */
+/* Single source of truth for the Research hub functions. */
 export const FUNCTIONS = [
-  { code: 'RES', tab: 'research', n: 1, label: 'Research', desc: 'AI ideas, signals & memos', icon: Brain, aliases: ['res', 'research', 'idea', 'ideas'] },
+  { code: 'RES', tab: 'research', n: 1, label: 'Signals', desc: 'Morning briefing, quant scores & memos', icon: BarChart3, aliases: ['res', 'research', 'idea', 'ideas', 'sig', 'signals'] },
   { code: 'N', tab: 'news', n: 2, label: 'News', desc: 'Live sentiment-tagged headlines', icon: Newspaper, aliases: ['n', 'news', 'headlines'] },
-  { code: 'SCR', tab: 'screener', n: 3, label: 'Screener', desc: 'Natural-language equity screen', icon: Filter, aliases: ['scr', 'screen', 'screener'] },
-  { code: 'MAC', tab: 'macro', n: 4, label: 'Macro', desc: 'Regime, rates, cross-asset', icon: Globe, aliases: ['mac', 'macro', 'regime'] },
-  { code: 'TH', tab: 'theses', n: 5, label: 'Theses', desc: 'Living investment theses', icon: BookOpenText, aliases: ['th', 'thesis', 'theses'] },
+  { code: 'SCR', tab: 'screener', n: 3, label: 'Screener', desc: 'Equity screen & filters', icon: Filter, aliases: ['scr', 'screen', 'screener'] },
+  { code: 'MAC', tab: 'macro', n: 4, label: 'Macro', desc: 'Regime, rates & cross-asset', icon: Globe, aliases: ['mac', 'macro', 'regime'] },
 ];
 
 export const TAB_VALUES = FUNCTIONS.map((f) => f.tab);

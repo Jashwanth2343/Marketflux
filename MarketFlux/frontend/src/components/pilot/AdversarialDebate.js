@@ -16,10 +16,10 @@ const AGENT_PALETTE = {
     avatarBg: 'bg-red-500/20',
   },
   value: {
-    bg: 'bg-amber-500/10',
-    border: 'border-amber-500/30',
-    text: 'text-amber-400',
-    avatarBg: 'bg-amber-500/20',
+    bg: 'bg-slate-400/10',
+    border: 'border-slate-400/30',
+    text: 'text-slate-400',
+    avatarBg: 'bg-slate-400/20',
   },
   momentum: {
     bg: 'bg-cyan-500/10',

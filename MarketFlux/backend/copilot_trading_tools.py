@@ -175,7 +175,7 @@ def place_order(
     order_type: str = "market",
     limit_price: float = 0.0,
     time_in_force: str = "day",
-    price_hint: Optional[float] = None,
+    price_hint: float = 0.0,
 ) -> dict:
     """EXECUTE a real paper-trading order on the user's Alpaca paper account. This
     actually buys or sells stock — only call it when the user wants to trade or

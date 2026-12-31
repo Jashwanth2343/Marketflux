@@ -62,12 +62,17 @@ async def get_pg_pool() -> asyncpg.Pool:
         max_size = int(os.getenv("PG_POOL_MAX_SIZE", "15"))
         command_timeout = float(os.getenv("PG_COMMAND_TIMEOUT", "30"))
 
-        _POOL = await asyncpg.create_pool(
-            db_url,
+        pool_kwargs = dict(
             min_size=min_size,
             max_size=max_size,
             command_timeout=command_timeout,
         )
+        # Supabase / PgBouncer transaction pooler (port 6543) requires disabling
+        # asyncpg's client-side prepared statement cache.
+        if ":6543/" in db_url or "pgbouncer=true" in db_url.lower():
+            pool_kwargs["statement_cache_size"] = 0
+
+        _POOL = await asyncpg.create_pool(db_url, **pool_kwargs)
         logger.info(
             "Initialized shared Postgres pool (min=%d, max=%d, timeout=%.0fs).",
             min_size, max_size, command_timeout,

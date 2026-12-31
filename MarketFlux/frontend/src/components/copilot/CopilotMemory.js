@@ -1,11 +1,11 @@
 import { useEffect, useState, useCallback } from 'react';
-import { BrainCircuit, X, Trash2, Loader2 } from 'lucide-react';
+import { Bookmark, X, Trash2, Loader2 } from 'lucide-react';
 import { toast } from 'sonner';
 import api from '@/lib/api';
 
 const CAT_TONE = {
     preference: 'text-primary border-primary/30 bg-primary/10',
-    constraint: 'text-amber-400 border-amber-500/30 bg-amber-500/10',
+    constraint: 'text-slate-400 border-slate-400/30 bg-slate-400/10',
     thesis: 'text-sky-300 border-sky-500/30 bg-sky-500/10',
     goal: 'text-violet-300 border-violet-500/30 bg-violet-500/10',
     watchlist: 'text-emerald-300 border-emerald-500/30 bg-emerald-500/10',
@@ -67,7 +67,7 @@ export default function CopilotMemory({ refreshSignal = 0 }) {
         <div className="rounded-3xl border border-white/10 bg-gradient-to-b from-white/[0.03] to-transparent p-4">
             <div className="flex items-center justify-between mb-3">
                 <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.16em] text-muted-foreground">
-                    <BrainCircuit className="w-3.5 h-3.5 text-primary" /> Memory
+                    <Bookmark className="w-3.5 h-3.5 text-muted-foreground" /> Memory
                 </div>
                 {items.length > 0 && (
                     <button onClick={clearAll} disabled={busy}

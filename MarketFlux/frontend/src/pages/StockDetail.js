@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
-import { TrendingUp, TrendingDown, ArrowLeft, Zap, BarChart3, DollarSign, Activity, Clock, Star, Target, Users, UserCheck, RefreshCw, LineChart, Loader2, Info, Maximize2 } from 'lucide-react';
+import { TrendingUp, TrendingDown, ArrowLeft, FileText, BarChart3, DollarSign, Activity, Clock, Star, Target, Users, UserCheck, RefreshCw, LineChart, Loader2, Info, Maximize2 } from 'lucide-react';
 import { AreaChart, Area, XAxis, YAxis, Tooltip, ResponsiveContainer, ComposedChart, Bar, Cell, ReferenceLine, CartesianGrid } from 'recharts';
 import { useTheme } from '@/contexts/ThemeContext';
 import NewsCard from '@/components/NewsCard';
@@ -330,7 +330,7 @@ export default function StockDetail() {
               <h1 className="text-2xl md:text-4xl font-bold tracking-tighter uppercase text-foreground flex items-center gap-3">
                 {stock.symbol}
                 <button onClick={toggleWatchlist} className="focus:outline-none transition-transform hover:scale-110">
-                  <Star className={`w-6 h-6 ${isWatched ? 'fill-[#E3B85F] dark:text-primary text-gain drop-shadow-[0_0_8px_rgba(227,184,95,0.6)]' : 'text-muted-foreground/50 hover:text-foreground'}`} />
+                  <Star className={`w-6 h-6 ${isWatched ? 'fill-[#E2E8F0] dark:text-primary text-gain drop-shadow-[0_0_8px_rgba(148, 163, 184, 0.6)]' : 'text-muted-foreground/50 hover:text-foreground'}`} />
                 </button>
               </h1>
               {stock.exchange && <Badge variant="outline" className="rounded-none text-[8px] font-mono border-border text-muted-foreground ml-2">{stock.exchange}</Badge>}
@@ -432,8 +432,8 @@ export default function StockDetail() {
                     <ComposedChart data={chart} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
                       <defs>
                         <linearGradient id="chartGradient" x1="0" y1="0" x2="0" y2="1">
-                          <stop offset="5%" stopColor={isPositive ? '#3FB950' : '#F85149'} stopOpacity={0.3} />
-                          <stop offset="95%" stopColor={isPositive ? '#3FB950' : '#F85149'} stopOpacity={0} />
+                          <stop offset="5%" stopColor={isPositive ? '#3FB950' : '#EF5350'} stopOpacity={0.3} />
+                          <stop offset="95%" stopColor={isPositive ? '#3FB950' : '#EF5350'} stopOpacity={0} />
                         </linearGradient>
                       </defs>
                       <CartesianGrid strokeDasharray="3 3" vertical={false} stroke={isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.05)"} />
@@ -487,7 +487,7 @@ export default function StockDetail() {
                         yAxisId="price"
                         type="monotone" 
                         dataKey="close" 
-                        stroke={isPositive ? '#3FB950' : '#F85149'} 
+                        stroke={isPositive ? '#3FB950' : '#EF5350'} 
                         fill="url(#chartGradient)" 
                         strokeWidth={2} 
                         dot={false} 
@@ -502,7 +502,7 @@ export default function StockDetail() {
                         animationDuration={800}
                       >
                         {chart.map((entry, index) => (
-                          <Cell key={`cell-${index}`} fill={isPositive ? '#3FB950' : '#F85149'} fillOpacity={0.15} />
+                          <Cell key={`cell-${index}`} fill={isPositive ? '#3FB950' : '#EF5350'} fillOpacity={0.15} />
                         ))}
                       </Bar>
                     </ComposedChart>
@@ -524,11 +524,11 @@ export default function StockDetail() {
       </Card>
 
       {/* Flux AI Digest - Moved to Top */}
-      <Card className="rounded-xl border border-primary/40 bg-background/60 backdrop-blur-xl shadow-[0_0_30px_rgba(227,184,95,0.15)] mb-6 relative overflow-hidden" data-testid="ai-digest-section">
+      <Card className="rounded-xl border border-primary/40 bg-background/60 backdrop-blur-xl shadow-[0_0_30px_rgba(148, 163, 184, 0.15)] mb-6 relative overflow-hidden" data-testid="ai-digest-section">
         <div className="absolute inset-0 bg-gradient-to-br from-primary/10 via-transparent to-transparent opacity-50 pointer-events-none" />
         <CardHeader className="pb-2 pt-4 px-5 flex flex-row items-center justify-between relative z-10 border-b border-border/30">
           <CardTitle className="text-sm font-mono uppercase tracking-wider flex items-center gap-2">
-            <Zap className="w-4 h-4 text-primary" /> Flux AI Digest
+            <FileText className="w-4 h-4 text-foreground" /> Research Digest
             <span className="w-2 h-2 rounded-full bg-primary pulse-live" />
           </CardTitle>
           <div className="flex items-center gap-3">
@@ -695,7 +695,7 @@ export default function StockDetail() {
                     return (
                       <>
                         <div className="absolute top-0 h-full rounded-full border border-primary/20 transition-all duration-500" 
-                             style={{ left: `${lowPct}%`, width: `${highPct - lowPct}%`, background: 'linear-gradient(to right, rgba(227,184,95,0.1), rgba(227,184,95,0.4))' }} />
+                             style={{ left: `${lowPct}%`, width: `${highPct - lowPct}%`, background: 'linear-gradient(to right, rgba(148, 163, 184, 0.1), rgba(148, 163, 184, 0.4))' }} />
 
                         {/* Low Target Label */}
                         <div className="absolute top-1/2 -mt-1 w-2 h-2 rounded-full bg-muted-foreground/40 z-10" style={{ left: `${lowPct}%`, transform: 'translateX(-50%)' }} />
@@ -722,7 +722,7 @@ export default function StockDetail() {
                         </div>
 
                         {/* Current Price Marker */}
-                        <div className="absolute top-1/2 -mt-[5px] w-2.5 h-2.5 rounded-full bg-primary shadow-[0_0_8px_rgba(227,184,95,0.6)] z-30 ring-2 ring-background" title={`Current: $${price}`} style={{ left: `${pricePct}%`, transform: 'translateX(-50%)' }} />
+                        <div className="absolute top-1/2 -mt-[5px] w-2.5 h-2.5 rounded-full bg-primary shadow-[0_0_8px_rgba(148, 163, 184, 0.6)] z-30 ring-2 ring-background" title={`Current: $${price}`} style={{ left: `${pricePct}%`, transform: 'translateX(-50%)' }} />
                         <div className="absolute" style={{ left: `${pricePct}%`, bottom: '-46px', transform: 'translateX(-50%)' }}>
                           <div className="flex flex-col items-center bg-background/80 backdrop-blur-sm px-2 py-0.5 rounded border border-border/50">
                             <span className="text-[9px] font-mono text-primary whitespace-nowrap">Current</span>

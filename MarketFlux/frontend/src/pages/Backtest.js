@@ -173,13 +173,13 @@ function metricColor(def, value) {
     if (def.invertColor) {
         const abs = Math.abs(value);
         if (abs < 0.1) return 'text-green-400';
-        if (abs < 0.25) return 'text-amber-400';
+        if (abs < 0.25) return 'text-slate-400';
         return 'text-red-400';
     }
     if (def.thresholds) {
         const [high, mid, low] = def.thresholds;
         if (value >= high) return 'text-green-400';
-        if (value >= mid) return 'text-amber-400';
+        if (value >= mid) return 'text-slate-400';
         if (value >= low) return 'text-orange-400';
         return 'text-red-400';
     }
@@ -220,7 +220,7 @@ function saveSavedStrategies(list) {
 
 function riskBadgeClass(risk) {
     if (risk === 'Low') return 'bg-green-500/15 text-green-400 border-green-500/30';
-    if (risk === 'Medium') return 'bg-amber-500/15 text-amber-400 border-amber-500/30';
+    if (risk === 'Medium') return 'bg-slate-400/15 text-slate-400 border-slate-400/30';
     return 'bg-red-500/15 text-red-400 border-red-500/30';
 }
 
@@ -316,8 +316,8 @@ function MarketContextRibbon() {
     if (!ctx) return null;
 
     const trendColor = ctx.spy_trend === 'Bullish' ? 'text-green-400' :
-                        ctx.spy_trend === 'Bearish' ? 'text-red-400' : 'text-amber-400';
-    const vixColor = ctx.vix > 25 ? 'text-red-400' : ctx.vix > 18 ? 'text-amber-400' : 'text-green-400';
+                        ctx.spy_trend === 'Bearish' ? 'text-red-400' : 'text-slate-400';
+    const vixColor = ctx.vix > 25 ? 'text-red-400' : ctx.vix > 18 ? 'text-slate-400' : 'text-green-400';
 
     return (
         <div className="flex items-center gap-6 px-4 py-2 rounded-lg bg-white/[0.02] border border-white/10 text-xs font-mono mb-4 overflow-x-auto">
@@ -929,7 +929,7 @@ function AiNarrativeCard({ strategy, metrics, trades }) {
     const toggleSection = (section) => setExpanded(prev => ({ ...prev, [section]: !prev[section] }));
 
     const confScore = critique?.confidence_score || 0;
-    const confColor = confScore >= 7 ? 'text-green-400' : confScore >= 4 ? 'text-amber-400' : 'text-red-400';
+    const confColor = confScore >= 7 ? 'text-green-400' : confScore >= 4 ? 'text-slate-400' : 'text-red-400';
 
     return (
         <div className="rounded-xl border border-white/10 bg-gradient-to-br from-primary/5 via-transparent to-transparent p-5">
@@ -962,7 +962,7 @@ function AiNarrativeCard({ strategy, metrics, trades }) {
                     <div className="flex items-center gap-3">
                         <span className="text-xs font-mono text-muted-foreground">Confidence</span>
                         <div className="flex-1 h-2 rounded-full bg-white/10 overflow-hidden">
-                            <div className={`h-full rounded-full transition-all duration-700 ${confScore >= 7 ? 'bg-green-500' : confScore >= 4 ? 'bg-amber-500' : 'bg-red-500'}`}
+                            <div className={`h-full rounded-full transition-all duration-700 ${confScore >= 7 ? 'bg-green-500' : confScore >= 4 ? 'bg-slate-400' : 'bg-red-500'}`}
                                 style={{ width: `${confScore * 10}%` }} />
                         </div>
                         <span className={`text-sm font-mono font-bold ${confColor}`}>{confScore}/10</span>
@@ -971,7 +971,7 @@ function AiNarrativeCard({ strategy, metrics, trades }) {
                     {[
                         { key: 'strengths', label: 'Strengths', icon: TrendingUp, iconColor: 'text-green-400' },
                         { key: 'weaknesses', label: 'Weaknesses', icon: AlertTriangle, iconColor: 'text-red-400' },
-                        { key: 'suggestions', label: 'Suggestions', icon: Lightbulb, iconColor: 'text-amber-400' },
+                        { key: 'suggestions', label: 'Suggestions', icon: Lightbulb, iconColor: 'text-slate-400' },
                     ].map(({ key, label, icon: SIcon, iconColor }) => (
                         critique[key]?.length > 0 && (
                             <div key={key}>
@@ -1136,7 +1136,7 @@ function WalkForwardPanel({ walkForward }) {
                     color={oosMetrics?.total_return >= 0 ? 'text-green-400' : 'text-red-400'} tip="Aggregate out-of-sample return" />
                 <MetricCard label="OOS Sharpe" value={fmt(oosMetrics?.sharpe, 'ratio')} icon={BarChart3} tip="Aggregate out-of-sample Sharpe ratio" />
                 <MetricCard label="Consistency" value={`${consistency}%`} icon={Target}
-                    color={Number(consistency) >= 60 ? 'text-green-400' : 'text-amber-400'} tip="Percentage of folds with positive OOS return" />
+                    color={Number(consistency) >= 60 ? 'text-green-400' : 'text-slate-400'} tip="Percentage of folds with positive OOS return" />
             </div>
 
             {oosEquity?.length > 0 && (
@@ -1299,7 +1299,7 @@ function RiskAnalyticsPanel({ metrics, trades }) {
         <div className="space-y-6">
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
                 <MetricCard label="Max Drawdown" value={fmt(derived.max_drawdown)} icon={TrendingDown} color="text-red-400" tip="Largest peak-to-trough decline" />
-                <MetricCard label="Volatility" value={fmt(derived.volatility)} icon={AlertTriangle} color="text-amber-400" tip="Annualized standard deviation of returns" />
+                <MetricCard label="Volatility" value={fmt(derived.volatility)} icon={AlertTriangle} color="text-slate-400" tip="Annualized standard deviation of returns" />
                 <MetricCard label="Calmar Ratio" value={fmt(derived.calmar, 'ratio')} icon={Shield}
                     color={derived.calmar >= 1 ? 'text-green-400' : 'text-red-400'} tip="CAGR / Max Drawdown" />
                 <MetricCard label="Sortino Ratio" value={fmt(derived.sortino, 'ratio')} icon={BarChart3} tip="Return / downside deviation" />

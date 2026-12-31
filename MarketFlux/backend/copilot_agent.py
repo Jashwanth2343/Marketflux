@@ -1019,7 +1019,7 @@ async def _run_gemini(resolved, system_prompt, history, context, message, db, us
             function_responses[slot] = {"function_response": {"name": slot_names[slot], "response": result}}
         if not function_responses:
             break
-        response = await asyncio.to_thread(chat.send_message, {"role": "function", "parts": function_responses})
+        response = await asyncio.to_thread(chat.send_message, function_responses)
 
     if tool_calls >= MAX_TOOL_CALLS and _function_calls(response):
         yield _sse("thinking", step="finalize", message="Wrapping up with what I have…")

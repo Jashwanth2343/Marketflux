@@ -28,7 +28,7 @@ function renderMarkdown(text) {
     .replace(/\n/g, '<br/>');
 }
 
-const DONUT_COLORS = ['#E3B85F', '#9298A6', '#D4963A', '#FF3333', '#8B5CF6', '#F472B6', '#34D399', '#FBBF24', '#60A5FA', '#C084FC'];
+const DONUT_COLORS = ['#F4F5F7', '#1ED49F', '#6E7BF2', '#EF5350', '#94A3B8', '#38BDF8', '#475569', '#64748B', '#CBD5E1', '#334155'];
 
 export default function Portfolio({ embedded = false }) {
   const { user } = useAuth();
@@ -275,7 +275,7 @@ export default function Portfolio({ embedded = false }) {
       {holdings.length > 0 && (
         <div className="space-y-2">
           {pricesUnavailable && (
-            <div className="rounded-none border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] font-mono text-amber-200">
+            <div className="rounded-none border border-slate-400/30 bg-slate-400/10 px-3 py-2 text-[11px] font-mono text-slate-400">
               ⚠ Price feed unavailable. Showing cached/last known values where possible.
             </div>
           )}
@@ -449,7 +449,7 @@ export default function Portfolio({ embedded = false }) {
                               type="checkbox"
                               checked={selectedParsed.includes(i)}
                               onChange={() => toggleParsedSelection(i)}
-                              className="accent-[#E3B85F]"
+                              className="accent-[#E2E8F0]"
                             />
                           </td>
                           <td className="py-1 pr-2 text-foreground font-bold">{ph.ticker}</td>
